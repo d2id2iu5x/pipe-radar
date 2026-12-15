@@ -1,6 +1,6 @@
 {
   "schemaVersion": "2.4",
-  "generatedAt": "2026-12-14T13:58:46.913Z",
+  "generatedAt": "2026-12-15T13:53:25.966Z",
   "lastSuccessfulScanAt": "2026-12-11T15:00:12.398Z",
   "status": "fallback",
   "jobs": [
@@ -4348,61 +4348,61 @@
       "id": "nav",
       "kind": "official-api",
       "status": "blocked",
-      "lastCheckedAt": "2026-12-14T13:58:46.924Z"
+      "lastCheckedAt": "2026-12-15T13:53:25.975Z"
     },
     {
       "id": "finn",
       "kind": "portal",
       "status": "partial",
-      "lastCheckedAt": "2026-12-14T13:58:51.561Z"
+      "lastCheckedAt": "2026-12-15T13:53:32.011Z"
     },
     {
       "id": "adecco",
       "kind": "employer",
       "status": "blocked",
-      "lastCheckedAt": "2026-12-14T13:58:47.406Z"
+      "lastCheckedAt": "2026-12-15T13:53:35.293Z"
     },
     {
       "id": "simona",
       "kind": "employer",
       "status": "blocked",
-      "lastCheckedAt": "2026-12-14T13:58:49.312Z"
+      "lastCheckedAt": "2026-12-15T13:53:26.860Z"
     },
     {
       "id": "soprana",
       "kind": "employer",
       "status": "partial",
-      "lastCheckedAt": "2026-12-14T13:58:47.921Z"
+      "lastCheckedAt": "2026-12-15T13:53:26.857Z"
     },
     {
       "id": "mojaNorwegia",
       "kind": "portal",
       "status": "partial",
-      "lastCheckedAt": "2026-12-14T13:58:48.468Z"
+      "lastCheckedAt": "2026-12-15T13:53:27.529Z"
     },
     {
       "id": "vaia",
       "kind": "aggregator",
       "status": "partial",
-      "lastCheckedAt": "2026-12-14T13:58:47.733Z"
+      "lastCheckedAt": "2026-12-15T13:53:26.752Z"
     },
     {
       "id": "jobtech",
       "kind": "official-api",
       "status": "partial",
-      "lastCheckedAt": "2026-12-14T13:58:50.653Z"
+      "lastCheckedAt": "2026-12-15T13:53:29.656Z"
     },
     {
       "id": "bilfinger",
       "kind": "employer",
       "status": "partial",
-      "lastCheckedAt": "2026-12-14T13:59:01.132Z"
+      "lastCheckedAt": "2026-12-15T13:53:40.228Z"
     },
     {
       "id": "silverhand",
       "kind": "portal",
       "status": "blocked",
-      "lastCheckedAt": "2026-12-14T13:58:50.138Z"
+      "lastCheckedAt": "2026-12-15T13:53:30.431Z"
     },
     {
       "id": "seed-poloniusz-molde",
