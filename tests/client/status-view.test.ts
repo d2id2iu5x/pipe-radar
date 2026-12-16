@@ -63,14 +63,55 @@ describe("data status view", () => {
     expect(label(render({ lastSuccessfulScanAt: "2028-02-30T12:00:00Z" }))).toBe(WARNING);
   });
 
-  it.each(["failed", "blocked", "disabled"])("keeps a %s source failure visible beside a working source", status => {
+  it.each([["failed", "Błąd"], ["blocked", "Blokada"], ["disabled", "Wyłączone"]])("keeps a %s source failure visible beside a working source", (status, translated) => {
     const target = render({ sources: [...success, { id: "other", status }] });
     expect(label(target)).toBe("DANE CZĘŚCIOWE");
-    expect(target.textContent).toContain(`other: ${status}`);
+    expect(target.textContent).toContain(`other · ${translated}`);
   });
 
   it("does not mistake a partially usable source for a complete scan", () => {
     expect(label(render({ sources: [{ id: "nav", status: "partial" }] }))).toBe("DANE CZĘŚCIOWE");
+  });
+
+  it("counts separately dated, prior, seed and unclassified records across midnight", () => {
+    const generatedAt = "2026-10-15T23:59:58Z";
+    const target = render({ generatedAt, sources: [
+      { id: "one", status: "success", lastCheckedAt: "2026-10-16T00:00:01Z" },
+      { id: "two", status: "partial", lastCheckedAt: "2026-10-16T01:59:58+02:00" },
+      { id: "three", status: "blocked", lastCheckedAt: generatedAt },
+      { id: "older", status: "failed", lastCheckedAt: "2026-10-16T00:59:00+02:00" },
+      { id: "seed-original", status: "failed", lastCheckedAt: "2026-09-15T00:00:00Z" },
+      { id: "seed-undated", status: "failed" },
+      { id: "undated", status: "blocked" },
+      { id: "invalid", status: "partial", lastCheckedAt: "2026-02-30T00:00:00Z" },
+      { id: "future-schema", status: "new-code", lastCheckedAt: generatedAt }
+    ] });
+    expect(target.querySelector("summary")?.textContent).toBe("Zapisane stany źródeł: 9");
+    const groups = [...target.querySelectorAll("details > p")].map(p => p.textContent);
+    expect(groups).toEqual(["Datowane zapisy źródeł (3)", "Zapisy sprzed początku przebiegu (1)", "Import początkowy (seed-) (2)", "Zapisy o niepełnych lub niespójnych danych (3)"]);
+    expect(target.querySelector("details > p + small")?.textContent).toBe("Pełny wynik 1 · Wynik częściowy 1 · Blokada 1");
+    expect([...target.querySelectorAll("time")].map(time => time.textContent)).toContain("2026-10-15 23:59:58 UTC");
+    expect(target.textContent).toContain("undated · Blokada · Brak poprawnej daty");
+    expect(target.textContent).toContain("future-schema · Status nieznany");
+    expect(target.querySelectorAll("li")).toHaveLength(9);
+  });
+
+  it("preserves all legacy metadata and excludes initial imports from the source quality badge", () => {
+    const data = {
+      mode: "fresh", generatedAt: NOW, lastSuccessfulScanAt: NOW,
+      sources: [
+        { id: "live", status: "success", lastCheckedAt: NOW },
+        { id: "seed-original", status: "failed", lastCheckedAt: "2026-09-15T00:00:00Z", diagnosticCode: "retained" }
+      ]
+    };
+    const original = JSON.stringify(data);
+    const target = render(data);
+    expect(label(target)).toBe("DANE AKTUALNE");
+    expect(target.textContent).toContain("Import początkowy (seed-) (1)");
+    expect(JSON.stringify(data)).toBe(original);
+    const unknown = render({ sources: [{ id: "old", status: "success" }] });
+    expect(unknown.textContent).toContain("Zapisy o niepełnych lub niespójnych danych (1)");
+    expect(unknown.textContent).toContain("Brak poprawnej daty");
   });
 
   it.each(["fresh", "partial", "fallback", "local"])("warns about old %s data without changing source information", mode => {
@@ -79,8 +120,8 @@ describe("data status view", () => {
     const before = JSON.stringify(meta);
     const target = render(meta);
     expect(label(target)).toBe(WARNING);
-    expect(target.textContent).toContain("1 / 2");
-    expect(target.textContent).toContain("finn: failed");
+    expect(target.textContent).toContain("Zapisane stany źródeł: 2");
+    expect(target.textContent).toContain("finn · Błąd");
     expect(target.innerHTML).not.toContain("<script>");
     expect(target.textContent).not.toContain("diagnosticCode");
     expect(target.textContent).not.toContain("DANE AKTUALNE");
@@ -90,13 +131,13 @@ describe("data status view", () => {
   it("keeps partial source failure visible even if snapshot says fresh", () => {
     const target = render({ sources: [...success, { id: "finn", status: "failed" }] });
     expect(label(target)).toBe("DANE CZĘŚCIOWE");
-    expect(target.textContent).toContain("1 / 2");
+    expect(target.textContent).toContain("Zapisane stany źródeł: 2");
   });
 
   it("keeps complete failure visible even with a recent date", () => {
     const target = render({ sources: [{ id: "nav", status: "failed" }] });
     expect(label(target)).toBe("KOPIA AWARYJNA");
-    expect(target.textContent).toContain("0 / 1");
+    expect(target.textContent).toContain("Zapisane stany źródeł: 1");
   });
 
   it("does not claim current data when source health is absent", () => {

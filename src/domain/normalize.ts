@@ -13,7 +13,7 @@ export function normalizeRate(value?: string): NormalizedRate {
   const codes = "NOK|PLN|EUR|SEK|DKK|GBP|CHF|CZK|RON|HUF|ISK|BGN|RSD|BAM|MKD|ALL|MDL|UAH|TRY|RUB|BYN|GEL|AMD|AZN|KZT";
   const unit = "(?:h(?:our)?s?\\b|godz\\.?|godzin[ęeya]|Stunde[n]?|heure[s]?|timme|tunti)";
   const number = "(\\d+(?:[.,]\\d+)?)";
-  const between = "\\s*(?:[–—-]\\s*" + number + ")?\\s*";
+  const between = "\\s*(?:(?:[–—-]|do\\b|to\\b|til\\b)\\s*" + number + ")?\\s*";
   const suffix = new RegExp(number + between + "(" + codes + ")?\\s*(?:brutto|netto|gross|net)?\\s*(?:/|per\\s+)\\s*" + unit, "i");
   const hourly = raw.match(suffix);
   const fallbackCurrency = raw.match(new RegExp("\\b(" + codes + ")\\b", "i"))?.[1]?.toUpperCase() ?? null;
@@ -22,8 +22,14 @@ export function normalizeRate(value?: string): NormalizedRate {
   const max = hourly[2] ? Number(hourly[2].replace(",", ".")) : min;
   const currency = hourly[3]?.toUpperCase() ?? null;
   const before = raw.slice(0, hourly.index);
-  const approximate = /(?:~|około|ok\.|ca\.|approx\.?)\s*$/i.test(before);
+  const approximate = /(?:[~≈]|\b(?:około|ok\.?|ca\.?|circa|about|around|approx(?:\.|imately)?|omtrent))\s*$/i.test(before);
   if (/\d[\d\s.,]*$/.test(before) || !Number.isFinite(min) || !Number.isFinite(max) || max < min || /[-−]\s*$/.test(before)) return { raw, currency, hourlyMin: null, hourlyMax: null, approximate };
+  const after = raw.slice((hourly.index ?? 0) + hourly[0].length);
+  const ceilingBefore = /(?:\b(?:do|up[ -]to|at most|opptil|opp til|inntil|maksymalnie|maksimum|maksimalt|maks|maximum|max|høyest|högst)\.?\s*[:=]?\s*|[≤<]\s*)$/i.test(before);
+  // A maximum describing shift length (e.g. 'max 12 hours') does not limit pay.
+  const ceilingAfter = /^\s*(?:(?:brutto|netto|gross|net)\s+)?\(?\s*(?:maks(?:ymalnie|imum|imalt)?|max(?:imum)?|at most|or less|eller mindre|lub mniej)\b\.?(?=\s*(?:$|[),;+]|[.!?]$|(?:depending on|w zależności od|zależnie od|avhengig av)\b))/i.test(after);
+  if (ceilingBefore || ceilingAfter)
+    return { raw, currency, hourlyMin: null, hourlyMax: max, approximate };
   return { raw, currency, hourlyMin: min, hourlyMax: max, approximate };
 }
 

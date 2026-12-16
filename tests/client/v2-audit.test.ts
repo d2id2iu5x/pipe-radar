@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { normalizeRate } from "../../src/domain/normalize.js";
 import { beforeEach, describe, expect, it } from 'vitest';
 
 function boot() {
@@ -10,6 +11,32 @@ function boot() {
 }
 describe('V2 independent audit regression',()=>{
   beforeEach(()=>localStorage.clear());
+  it.each(['do 350 NOK/h','up to 350 NOK/h','opptil 350 NOK/h','max. 350 NOK/h','350 NOK/h max.','350 NOK/h brutto (maksymalnie)','≤ 350 NOK/h'])('keeps a pay ceiling out of the minimum base filter: %s', raw => {
+    const w=boot();
+    expect(normalizeRate(raw)).toMatchObject({hourlyMin:null,hourlyMax:350});
+    expect(w.parseRate(raw)).toMatchObject({kind:'maximum',guaranteed:null,min:null,max:350});
+    expect(w.rateMeets({rate:raw},280)).toBe(false);
+    expect(w.rateMeets({rate:raw},0)).toBe(true);
+  });
+  it.each(['300 NOK/h (max 12 hours per shift)', '300 NOK/h maks. 10 timer', '300 NOK/h brutto (maksymalnie 5 dni)'])('keeps a fixed base when the maximum describes working time: %s', raw => {
+    const w = boot();
+    expect(normalizeRate(raw)).toMatchObject({ hourlyMin: 300, hourlyMax: 300 });
+    expect(w.parseRate(raw)).toMatchObject({ kind: 'fixed', guaranteed: 300 });
+    expect(w.rateMeets({ rate: raw }, 300)).toBe(true);
+  });
+  it.each(['about 350 NOK/h', 'approximately 350 NOK/h', 'ca. 350 NOK/h', 'omtrent 350 NOK/h', '≈350 NOK/h'])('excludes a stated estimate from a minimum requirement: %s', raw => {
+    const w = boot();
+    expect(normalizeRate(raw)).toMatchObject({ approximate: true, hourlyMin: 350 });
+    expect(w.parseRate(raw)).toMatchObject({ kind: 'approximate', guaranteed: null });
+    expect(w.rateMeets({ rate: raw }, 300)).toBe(false);
+  });
+  it.each(['od 280 do 350 NOK/h','from 280 to 350 NOK/h','fra 280 til 350 NOK/h'])('keeps both endpoints of a stated range: %s', raw => {
+    const w=boot();
+    expect(normalizeRate(raw)).toMatchObject({hourlyMin:280,hourlyMax:350});
+    expect(w.parseRate(raw)).toMatchObject({kind:'range',guaranteed:280,min:280,max:350});
+    expect(w.rateMeets({rate:raw},300)).toBe(false);
+    expect(w.rateMeets({rate:raw},280)).toBe(true);
+  });
   it.each(['-300 NOK/h','1 300 NOK/h','1.300,00 NOK/h'])('never guarantees a misleading amount %s',raw=>{
     const w=boot(); expect(w.parseRate(raw).guaranteed).toBeNull();
   });

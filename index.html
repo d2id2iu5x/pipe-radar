@@ -127,7 +127,7 @@ textarea:focus-visible,summary:focus-visible{outline:3px solid var(--accent2);ou
 <link rel="stylesheet" href="./assets/pipe-family.css">
 </head>
 <body>
-<nav class="pipe-family" aria-label="Pipe Academy · Pipe Slang · Pipe Radar"><span class="pipe-family-mark"><img src="./assets/family/icon-64.png" alt="" width="38" height="38">PIPE ACADEMY</span><div class="pipe-family-links"><a class="pipe-family-link" href="https://pipe-academy-kurs.netlify.app/">Pipe Academy</a><a class="pipe-family-link" href="https://pipe-slang-kurs.netlify.app/">Pipe Slang</a><a class="pipe-family-link" href="https://pipe-radar.2vj58fztzd.workers.dev/" aria-current="page">Pipe Radar</a></div></nav>
+<nav class="pipe-family" aria-label="Pipe Academy · Pipe Slang · Pipe Radar · Akademia Ślusarza" translate="no"><span class="pipe-family-mark"><img src="./assets/family/icon-64.png" alt="" width="38" height="38">PIPE ACADEMY</span><div class="pipe-family-links"><a class="pipe-family-link" href="https://pipe-academy-kurs.netlify.app/">Pipe Academy</a><a class="pipe-family-link" href="https://pipe-slang-kurs.netlify.app/">Pipe Slang</a><a class="pipe-family-link" href="https://pipe-radar.2vj58fztzd.workers.dev/" aria-current="page">Pipe Radar</a><a class="pipe-family-link" href="https://akademia-slusarza-kurs.netlify.app/">Akademia Ślusarza</a></div></nav>
 <div class="container">
   <div class="top">
     <div>
@@ -528,15 +528,21 @@ let savedSignature='';
 
 function parseRate(raw) {
   const text=String(raw ?? '');
-  const match=text.match(/(\d+(?:[.,]\d+)?)\s*(?:[–—-]\s*(\d+(?:[.,]\d+)?))?\s*NOK\s*\/\s*(?:h|godz\.?)(?=\b|\s|$)/i);
+  const match=text.match(/(\d+(?:[.,]\d+)?)\s*(?:(?:[–—-]|do\b|to\b|til\b)\s*(\d+(?:[.,]\d+)?))?\s*NOK\s*\/\s*(?:h|godz\.?)(?=\b|\s|$)/i);
   if(!match) return {raw:text,kind:'unknown',min:null,max:null,guaranteed:null,label:'Nie podano podstawy NOK/h'};
   const min=Number(match[1].replace(',','.')), max=match[2] ? Number(match[2].replace(',','.')) : min;
   if(!Number.isFinite(min)||!Number.isFinite(max)||min<0||max<min) return {raw:text,kind:'unknown',min:null,max:null,guaranteed:null,label:'Nieznana podstawa'};
   const before=text.slice(0,match.index).trim();
   // Supported min./ok. prefixes are words, not truncated numeric fragments.
-  const numericPrefix=before.replace(/\b(?:min|ok)\.$/i,'').trim();
+  const numericPrefix=before.replace(/\b(?:min|ok|maks|max|ca|approx)\.$/i,'').trim();
   if (/[-−\d.,]\s*$/.test(numericPrefix)) return {raw:text,kind:'unknown',min:null,max:null,guaranteed:null,label:'Nieznana podstawa'};
-  const approximate=/(?:~|około|ok\.)\s*$/i.test(before);
+  const after=text.slice(match.index+match[0].length);
+  const ceilingBefore = /(?:\b(?:do|up[ -]to|at most|opptil|opp til|inntil|maksymalnie|maksimum|maksimalt|maks|maximum|max|høyest|högst)\.?\s*[:=]?\s*|[≤<]\s*)$/i.test(before);
+  // A maximum describing shift length (e.g. 'max 12 hours') does not limit pay.
+  const ceilingAfter = /^\s*(?:(?:brutto|netto|gross|net)\s+)?\(?\s*(?:maks(?:ymalnie|imum|imalt)?|max(?:imum)?|at most|or less|eller mindre|lub mniej)\b\.?(?=\s*(?:$|[),;+]|[.!?]$|(?:depending on|w zależności od|zależnie od|avhengig av)\b))/i.test(after);
+  if (ceilingBefore || ceilingAfter)
+    return {raw:text,kind:'maximum',min:null,max,guaranteed:null,label:'Do '+max+' NOK/h (górna granica)'};
+  const approximate = /(?:[~≈]|\b(?:około|ok\.?|ca\.?|circa|about|around|approx(?:\.|imately)?|omtrent))\s*$/i.test(before);
   const kind=approximate ? 'approximate' : match[2] ? 'range' : /(?:min\.?|minimum|od)\s*$/i.test(before) ? 'minimum' : 'fixed';
   const label=(approximate?'~':'')+min+(match[2]?'–'+max:'')+' NOK/h'+(kind==='minimum'?' (minimum)':'');
   return {raw:text,kind,min,max,guaranteed:approximate?null:min,label};
@@ -744,7 +750,29 @@ setProfileForm();profileSummary();storageMessage();render(false);
 if(pendingMigrations.has(PROFILE_KEY))saveArea('profile',PROFILE_KEY,profile,true);
 if(pendingMigrations.has(SAVED_KEY))saveArea('saved',SAVED_KEY,savedState,true);
 
-function remoteBenefit(value){const text=normalize(value);if(/darmow|opłacon|oplacon|zapewn|included|tak\b/.test(text))return 'provided';if(/części|czesci|partial|do \d/.test(text))return 'partial';if(/nieopłac|nieoplac|własny koszt|wlasny koszt/.test(text))return 'no';return 'unknown';}
+function remoteBenefit(value,kind){
+  const text=normalize(value).normalize('NFD').replace(/\p{M}/gu,'').replaceAll('ł','l');
+  if(!text||/\?|\b(?:nie podano|brak (?:danych|informacji)|do (?:uzgodnienia|potwierdzenia)|mozliw\w*|byc moze|moze|unknown|unspecified|not specified|may|might|subject to|to be confirmed|ikke oppgitt)\b/.test(text))return 'unknown';
+  if(/\b(?:nie jest nawet czesciowo|not even part(?:ly|ially))\b/.test(text))return 'no';
+  if(/\b(?:czesciow\w*|czesc kosztow|part(?:ly|ial(?:ly)?)|delvis|dofinansowan\w*|nie w pelni|not fully)\b|\b(?:do|up to|inntil)\s+\d/.test(text))return 'partial';
+  if(/\b(?:nie\s*(?:(?:jest|sa|zostal[ayoe]?)\s+)?(?:oplacon\w*|zapewnion\w*|wliczon\w*|pokryw\w*)|not (?:included|provided|covered|paid|free)|unpaid|ikke (?:inkludert|dekket)|(?:na )?wlasny koszt|(?:na )?koszt pracownika|at (?:your|own|employee.s) expense|self[- ]funded|bez (?:zakwaterowania|transportu|przelotow))\b|^(?:nie|no|brak)\.?$/.test(text))return 'no';
+  if(/\b(?:nie|not|bez|brak|without|ikke|ale|but|except|lub|albo|or|chyba|jesli|tylko|only|if|sometimes|occasionally|optional|possibly|upon request|na zyczenie|pod warunkiem)\b/.test(text))return 'unknown';
+  if(/\d\s*[-–—]\s*\d+(?:[.,]\d+)?\s*%/.test(text))return 'unknown';
+  const share=text.match(/(\d+(?:[.,]\d+)?)\s*%/);
+  if(share){
+    const percent=Number(share[1].replace(',','.'));
+    if(percent===0)return 'no';
+    if(percent<100)return 'partial';
+    if(percent>100)return 'unknown';
+  }
+  if(/\d\s*(?:nok|pln|eur|kr)\b|\b(?:odplatn\w*|potrac\w*|deduct\w*|extra cost|additional cost|za doplata)\b/.test(text))return 'unknown';
+  if(/\b(?:na koszt (?:pracodawcy|firmy)|(?:paid|covered) by (?:the )?employer|dekket av arbeidsgiver)\b/.test(text))return 'provided';
+  if(/^(?:tak(?:\s*[–—,:-]\s*(?:w okresie on|kazda rotacja))?|yes|ja|included|provided|free|inkludert|gratis|(?:bezplatn|darmow|oplacon|zapewnion)[aey]?(?:\s*(?:\+ wyzywienie|[–—-] na miejscu))?)\.?$/.test(text))return 'provided';
+  const subject=kind==='housing'?'(?:zakwaterowan\\w*|mieszkan\\w*|nocleg\\w*|housing|accommodation|lodging|bolig)':'(?:przelot\\w*|loty|lotow|transport\\w*|podroz\\w*|dojazd\\w*|flights?|travel|flyreiser?)';
+  const confirmed='(?:(?:bezplatn|darmow|oplacon|zapewnion)[a-z]*|free|included|provided|covered|paid|gratis|inkludert)';
+  const description=new RegExp('\\b(?:'+confirmed+'\\s+'+subject+'|'+subject+'\\s+(?:(?:is|are|jest|sa|er)\\s+)?'+confirmed+')\\b');
+  return description.test(text)?'provided':'unknown';
+}
 function remoteOrigin(kind){return kind==='employer'?'employer':kind==='official-api'?'nav':kind==='aggregator'?'aggregator':'portal';}
 function remoteDate(value){const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleDateString('pl-PL',{day:'2-digit',month:'2-digit',year:'numeric'}):'Nie podano';}
 function toLegacyRemoteJob(job){
@@ -753,7 +781,7 @@ function toLegacyRemoteJob(job){
   return {id:job.id,title:job.title,company:job.company,location:job.location,country:job.country,type:job.employmentType,
     rotation:job.rotation?.raw||'Nie podano',rate:job.rate?.raw||'Nie podano',housing:job.housing?.raw||'Nie podano',travel:job.travel?.raw||'Nie podano',
     skills:Array.isArray(job.skills)?job.skills.join(', '):String(job.skills||''),fit:Number(job.fit?.score??job.fit?.base??0),source:job.sourceId||'Źródło zdalne',url:job.url,
-    verified:remoteDate(job.lastVerifiedAt),tags:Array.isArray(job.tags)?job.tags:[],meta:{checkDate:job.status==='uncertain'||Boolean(job.conflicts?.length),origin:remoteOrigin(job.sourceKind),housing:remoteBenefit(job.housing?.raw),travel:remoteBenefit(job.travel?.raw),archived,reason,isNew:job.status==='new'}};
+    verified:remoteDate(job.lastVerifiedAt),tags:Array.isArray(job.tags)?job.tags:[],meta:{checkDate:job.status==='uncertain'||Boolean(job.conflicts?.length),origin:remoteOrigin(job.sourceKind),housing:remoteBenefit(job.housing?.raw,'housing'),travel:remoteBenefit(job.travel?.raw,'travel'),archived,reason,isNew:job.status==='new'}};
 }
 let lastRemoteData=null;
 window.PIPE_RADAR_APP={

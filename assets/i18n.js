@@ -27,6 +27,13 @@
     "Osobisty radar ofert dla doświadczonego montera rurociągów. Strona pobiera ostatni zwalidowany snapshot, a przy awarii zachowuje ostatnią poprawną bazę w tej karcie. Część źródeł może być zablokowana lub niepełna. FIT jest jawną heurystyką, nie potwierdzoną zgodnością.": "A personal job radar for an experienced pipefitter. The site loads the latest validated snapshot and keeps the latest valid database in this tab on failure. Some sources may be blocked or incomplete. FIT is a transparent heuristic, not a confirmed match.",
     "TRYB LOKALNY": "LOCAL MODE", "DANE AKTUALNE": "DATA CURRENT", "DANE CZĘŚCIOWE": "PARTIAL DATA", "KOPIA AWARYJNA": "FALLBACK COPY",
     "DANE WYMAGAJĄ PONOWNEJ WERYFIKACJI": "DATA REQUIRES REVERIFICATION",
+    "Pełny wynik": "Complete", "Wynik częściowy": "Partial", "Blokada": "Blocked", "Błąd": "Failed", "Wyłączone": "Disabled",
+    "Status nieznany": "Unknown status", "Brak poprawnej daty": "Date unavailable",
+    "Datowane zapisy źródeł": "Dated source records", "Zapisy sprzed początku przebiegu": "Records dated before the scan started",
+    "Liczby dotyczą zapisów w pobranej bazie. Daty podano w UTC.": "Counts describe records in the downloaded data. Dates are shown in UTC.",
+    "Import początkowy (seed-)": "Initial import (seed-)",
+    "Zapisy o niepełnych lub niespójnych danych": "Records with missing or inconsistent metadata",
+    "Status i data pochodzą z zachowanego wpisu importu. Udział w ostatnim skanie wymaga oddzielnego raportu.": "The status and date come from the saved import record. A separate report is needed to confirm participation in the latest scan.",
     "Ostatni udany skan: brak poprawnej daty.": "Last successful scan: no valid date.",
     "Brak daty ostatniego skutecznego skanu.": "The last successful scan date is missing.",
     "Nieprawidłowa data ostatniego skutecznego skanu.": "The last successful scan date is invalid.",
@@ -70,6 +77,7 @@
   }));
 
   const PATTERNS = [
+    [/^Do ([\d.,]+) NOK\/h \(górna granica\)$/, "Up to $1 NOK/h (upper limit)"],
     [/^(.+) · Lokalny wpis$/, "$1 · Local entry"],
     [/^Skąd FIT (\d+)\/100\?$/, "How is FIT $1/100 calculated?"],
     [/^Notatka (.+)$/, "Note $1"],
@@ -87,7 +95,7 @@
     [/^Data zapisana: (.+)$/, "Saved date: $1"],
     [/^Rekrutacja: sprawdź źródło$/, "Recruitment: check source"],
     [/^Ostatni udany skan: (.+)$/, "Last successful scan: $1"],
-    [/^Źródła: (\d+) \/ (\d+) działających$/, "Sources: $1 / $2 working"]
+    [/^Zapisane stany źródeł: (\d+)$/, "Recorded source statuses: $1"]
   ];
 
   const originals = new WeakMap();

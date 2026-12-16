@@ -33,10 +33,65 @@ function sourceMode(meta, sources) {
   return mode === "partial" || sources.some(source => source.status !== "success") ? "partial" : "fresh";
 }
 
+const SOURCE_LABELS = Object.freeze({
+  success: "Pełny wynik", partial: "Wynik częściowy", blocked: "Blokada", failed: "Błąd", disabled: "Wyłączone"
+});
+
+function groupSources(sources, generatedAt) {
+  const groups = { dated: [], earlier: [], seed: [], uncertain: [] };
+  const generated = scanFreshness(generatedAt, Infinity).timestamp;
+  for (const source of sources) {
+    const checked = scanFreshness(source.lastCheckedAt, Infinity).timestamp;
+    if (typeof source.id === "string" && /^seed-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(source.id)) groups.seed.push(source);
+    else if (typeof source.id !== "string" || !source.id.trim() || !Object.hasOwn(SOURCE_LABELS, source.status) ||
+      checked === null) groups.uncertain.push(source);
+    else if (generated !== null && checked < generated) groups.earlier.push(source);
+    else groups.dated.push(source);
+  }
+  return groups;
+}
+
+function addSourceGroup(details, heading, rows, note) {
+  if (!rows.length) return;
+  const title = document.createElement("p");
+  title.append(document.createTextNode(heading), document.createTextNode(" (" + rows.length + ")"));
+  details.append(title);
+  const counts = document.createElement("small");
+  for (const [status, label] of Object.entries(SOURCE_LABELS)) {
+    const count = rows.filter(source => source.status === status).length;
+    if (!count) continue;
+    if (counts.hasChildNodes()) counts.append(document.createTextNode(" · "));
+    counts.append(document.createTextNode(label), document.createTextNode(" " + count));
+  }
+  if (counts.hasChildNodes()) details.append(counts);
+  if (note) {
+    const description = document.createElement("small");
+    description.textContent = note;
+    details.append(description);
+  }
+  const list = document.createElement("ul");
+  for (const source of rows) {
+    const item = document.createElement("li");
+    const label = Object.hasOwn(SOURCE_LABELS, source.status) ? SOURCE_LABELS[source.status] : "Status nieznany";
+    item.append(document.createTextNode(String(source.id ?? "—") + " · "), document.createTextNode(label), document.createTextNode(" · "));
+    const time = scanFreshness(source.lastCheckedAt, Infinity).timestamp;
+    if (time === null) item.append(document.createTextNode("Brak poprawnej daty"));
+    else {
+      const stamp = document.createElement("time");
+      stamp.dateTime = source.lastCheckedAt;
+      stamp.textContent = new Date(time).toISOString().replace("T", " ").slice(0, 19) + " UTC";
+      item.append(stamp);
+    }
+    list.append(item);
+  }
+  details.append(list);
+}
+
 export function renderDataStatus(meta, target, { now = Date.now() } = {}) {
   const freshness = scanFreshness(meta.lastSuccessfulScanAt, now);
   const sources = Array.isArray(meta.sources) ? meta.sources.filter(source => source && typeof source === "object") : [];
-  const mode = sourceMode(meta, sources);
+  const groups = groupSources(sources, meta.generatedAt);
+  const mode = sourceMode(meta, [...groups.dated, ...groups.uncertain]);
   target.dataset.needsVerification = String(Boolean(freshness.reason));
   const badge = document.createElement("strong");
   badge.dataset.statusLabel = "";
@@ -55,19 +110,19 @@ export function renderDataStatus(meta, target, { now = Date.now() } = {}) {
     explanation.append(document.createTextNode(freshness.reason));
   }
 
-  const healthy = sources.filter(source => source.status === "success").length;
   const details = document.createElement("details");
   details.open = target.querySelector("details")?.open ?? false;
   const summary = document.createElement("summary");
-  summary.textContent = `Źródła: ${healthy} / ${sources.length} działających`;
+  summary.textContent = "Zapisane stany źródeł: " + sources.length;
   details.append(summary);
-  const list = document.createElement("ul");
-  for (const source of sources) {
-    const item = document.createElement("li");
-    item.textContent = `${source.id}: ${source.status}`;
-    list.append(item);
-  }
-  details.append(list);
+  const context = document.createElement("small");
+  context.textContent = "Liczby dotyczą zapisów w pobranej bazie. Daty podano w UTC.";
+  details.append(context);
+  addSourceGroup(details, "Datowane zapisy źródeł", groups.dated);
+  addSourceGroup(details, "Zapisy sprzed początku przebiegu", groups.earlier);
+  addSourceGroup(details, "Import początkowy (seed-)", groups.seed,
+    "Status i data pochodzą z zachowanego wpisu importu. Udział w ostatnim skanie wymaga oddzielnego raportu.");
+  addSourceGroup(details, "Zapisy o niepełnych lub niespójnych danych", groups.uncertain);
   target.replaceChildren(badge, timestamp, ...(freshness.reason ? [explanation] : []), details);
 }
 
@@ -80,7 +135,7 @@ export function createDataStatusView(target, { now = Date.now } = {}) {
     if (!meta || disposed) return;
     const currentTime = now();
     const freshness = scanFreshness(meta.lastSuccessfulScanAt, currentTime);
-    const signature = JSON.stringify([meta.mode, meta.lastSuccessfulScanAt, meta.sources, freshness.reason]);
+    const signature = JSON.stringify([meta.mode, meta.generatedAt, meta.lastSuccessfulScanAt, meta.sources, freshness.reason]);
     if (signature !== previousSignature) {
       renderDataStatus(meta, target, { now: currentTime });
       previousSignature = signature;

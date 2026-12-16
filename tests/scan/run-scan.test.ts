@@ -22,17 +22,116 @@ const previousSnapshot: Snapshot = {
 class MemoryStore implements SnapshotStore {
   latest: Snapshot | null = previousSnapshot;
   previous: Snapshot | null = null;
+  report: unknown;
   lifecycle: LifecycleState = { jobs: Object.fromEntries(previousSnapshot.jobs.map(job => [job.id, job])), audit: {} };
   async getLatest() { return this.latest; }
   async getPrevious() { return this.previous; }
   async getLifecycle() { return this.lifecycle; }
-  async publish(snapshot: Snapshot, lifecycle: LifecycleState) { this.previous = this.latest; this.latest = snapshot; this.lifecycle = lifecycle; }
+  async publish(snapshot: Snapshot, lifecycle: LifecycleState, report?: unknown) {
+    this.previous = this.latest;
+    this.latest = snapshot;
+    this.lifecycle = lifecycle;
+    this.report = report;
+  }
   async acquireLock() { return { owner: "test", release: async () => undefined }; }
 }
 
 const adapter = (id: string, status: "success" | "failed", jobs = status === "success" ? [rawJob] : []): SourceAdapter => ({
   id, kind: id === "ok" ? "employer" : "portal",
   async scan() { return { sourceId: id, sourceKind: this.kind, status, jobs, startedAt: now, finishedAt: now, diagnosticCode: status === "failed" ? "fixture-failure" : undefined }; }
+});
+
+const offers = (count: number) => Array.from({ length: count }, (_, n) => ({
+  ...rawJob, sourceJobId: String(n), url: `https://example.test/jobs/${n}`
+}));
+
+// Older snapshots retained both historical listings and the most recent observations.
+function legacyStore(observed: number, status: Snapshot["status"] = "fallback") {
+  const store = new MemoryStore();
+  const jobs = offers(69).map((job, n) =>
+    normalizeJob(job, n < observed ? previousSnapshot.lastSuccessfulScanAt : "2026-09-10T00:00:00.000Z"));
+  store.latest = { ...previousSnapshot, jobs, status,
+    generatedAt: status === "fallback" ? "2026-09-24T09:00:00.000Z" : previousSnapshot.generatedAt };
+  store.lifecycle = { jobs: Object.fromEntries(jobs.map(job => [job.id, job])), audit: {} };
+  return store;
+}
+
+function scan(store: MemoryStore, jobs: typeof rawJob[], at = now) {
+  return runScan({ store, adapters: [adapter("ok", "success", jobs), adapter("down", "failed")],
+    now: () => new Date(at), context: { fetcher: fetch } });
+}
+
+describe("drop guard compares distinct observations in accepted scans", () => {
+  it.each(["partial", "fallback"] as const)("migrates a legacy %s with 14 observations among 69 retained jobs", async status => {
+    const store = legacyStore(14, status);
+    const { snapshot, reason } = await scan(store, offers(12));
+    expect(reason).toBeUndefined();
+    expect(snapshot.status).toBe("partial");
+    expect(snapshot.jobs).toHaveLength(69);
+    expect(snapshot.jobs.filter(job => job.lastSeenAt === now)).toHaveLength(12);
+    expect(snapshot.lastSuccessfulScanAt).toBe(now);
+    expect(snapshot.internal?.lastSuccessfulScanJobCount).toBe(12);
+  });
+
+  it("holds the original baseline and job dates through repeated drops until a recovery", async () => {
+    const store = legacyStore(14);
+    const before = structuredClone(store.latest!);
+    const lifecycle = structuredClone(store.lifecycle);
+    for (const [at, count] of [[now, 0], ["2026-09-24T15:00:00.000Z", 1]] as const) {
+      const { snapshot, reason } = await scan(store, offers(count), at);
+      expect(reason).toBe("suspicious-drop");
+      expect(snapshot.status).toBe("fallback");
+      expect(snapshot.generatedAt).toBe(at);
+      expect(snapshot.lastSuccessfulScanAt).toBe(before.lastSuccessfulScanAt);
+      expect(snapshot.internal?.lastSuccessfulScanJobCount).toBe(14);
+      expect(snapshot.jobs).toEqual(before.jobs);
+      expect(store.lifecycle).toEqual(lifecycle);
+      expect(store.report).toMatchObject({
+        outcome: "suspicious-drop",
+        sources: [{ id: "ok", status: "success" }, { id: "down", status: "failed", diagnosticCode: "fixture-failure" }]
+      });
+    }
+    const recovered = await scan(store, offers(12), "2026-09-24T18:00:00.000Z");
+    expect(recovered.reason).toBeUndefined();
+    expect(recovered.snapshot.internal?.lastSuccessfulScanJobCount).toBe(12);
+    expect(recovered.snapshot.lastSuccessfulScanAt).toBe("2026-09-24T18:00:00.000Z");
+  });
+
+  it("deduplicates before applying the 20% threshold and storing a new count", async () => {
+    const store = legacyStore(14);
+    expect((await scan(store, [...offers(2), ...offers(2)])).reason).toBe("suspicious-drop");
+    const accepted = await scan(store, [...offers(3), ...offers(3)]);
+    expect(accepted.reason).toBeUndefined();
+    expect(accepted.snapshot.internal?.lastSuccessfulScanJobCount).toBe(3);
+  });
+
+  it.each([0, 9])("allows an empty result from a small legacy scan of %i jobs", async count => {
+    const store = legacyStore(count);
+    const result = await scan(store, []);
+    expect(result.reason).toBeUndefined();
+    expect(result.snapshot.internal?.lastSuccessfulScanJobCount).toBe(0);
+    expect(result.snapshot.lastSuccessfulScanAt).toBe(now);
+  });
+
+  it("starts guarding at 10 and accepts exactly 20%", async () => {
+    const store = legacyStore(10);
+    expect((await scan(store, offers(1))).reason).toBe("suspicious-drop");
+    expect((await scan(store, offers(2))).reason).toBeUndefined();
+  });
+
+  it("honours an explicit zero instead of recomputing it from matching timestamps", async () => {
+    const store = legacyStore(14);
+    store.latest!.internal = { lastSuccessfulScanJobCount: 0 };
+    expect((await scan(store, offers(1))).reason).toBeUndefined();
+  });
+
+  it.each([-1, 0.5, "12", null])("recovers the observation count if stored metadata is invalid (%s)", async value => {
+    const store = legacyStore(14);
+    store.latest!.internal = { lastSuccessfulScanJobCount: value };
+    const { reason, snapshot } = await scan(store, offers(1));
+    expect(reason).toBe("suspicious-drop");
+    expect(snapshot.internal?.lastSuccessfulScanJobCount).toBe(14);
+  });
 });
 
 describe("scan pipeline", () => {
