@@ -25,13 +25,14 @@ async function scan(fixtures: Record<string, string>) {
   const index = Object.keys(fixtures).map(url => `<a href="${url}">Pipe fitter</a>`).join("");
   const fetcher = vi.fn<typeof fetch>(async input => {
     const url = String(input);
+    if (url === "https://talents.vaia.com/robots.txt") return new Response("User-agent: *\nAllow: /");
     if (url === root) return new Response(index);
     if (Object.hasOwn(fixtures, url)) return new Response(fixtures[url]);
     throw new Error(`Unexpected URL in fixture-only test: ${url}`);
   });
   const adapter = createConfiguredPageAdapters().find(item => item.id === "vaia")!;
   const result = await adapter.scan({ fetcher, now: () => new Date(now) });
-  expect(fetcher).toHaveBeenCalledTimes(Object.keys(fixtures).length + 1);
+  expect(fetcher).toHaveBeenCalledTimes(Object.keys(fixtures).length + 2);
   return result;
 }
 function raw(overrides: Partial<RawJob> = {}): RawJob {

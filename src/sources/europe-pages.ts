@@ -1,5 +1,5 @@
 import { load } from "cheerio";
-import { inEuropeanScope } from "../domain/europe.js";
+import { inEuropeanScope, normalizeCountry } from "../domain/europe.js";
 import { isRelevantJob } from "../domain/relevance.js";
 import type { RawJob, SourceKind, SourceResult } from "../domain/types.js";
 import { fetchSource } from "./http.js";
@@ -30,8 +30,37 @@ export function robotsAllows(robots: string, url: string): boolean {
   }).sort((a,b) => b.path.replace(/[*$]/g,"").length - a.path.replace(/[*$]/g,"").length || Number(b.allow) - Number(a.allow));
   return matches[0]?.allow ?? true;
 }
+// Silverhand publishes its own labelled detail card without JobPosting markup.
+// Never infer a salary from a per diem, or an offer from a list/expired page.
+export function silverhandDetail(html: string, url: string): RawJob[] {
+  const parsed = new URL(url);
+  if (parsed.origin !== "https://silverhand.eu" || !/^\/job\/[^/]+\/?$/.test(parsed.pathname)) return [];
+  const $ = load(html);
+  const main = $("body.single-job main");
+  const title = main.find("h1").first().text().replace(/\s+/g," ").trim();
+  const content = main.find(".entry-content").first();
+  const ref = content.text().match(/Numer referencyjny oferty:\s*(\d+)/i)?.[1];
+  if (!title || !ref || !main.find(".job-item__button a").toArray().some(el => $(el).text().trim() === "Aplikuj")
+      || /oferta (?:jest )?(?:nieaktualna|archiwalna|wygasła)|rekrutacja zakończona/i.test(main.text())) return [];
+  const fields = new Map<string,string>();
+  main.find(".job-sum-up__item-content").each((_,el) => {
+    const key = $(el).children("span").text().toLowerCase().trim();
+    const value = $(el).children("p").text().replace(/\s+/g," ").trim();
+    if (key && value) fields.set(key,value);
+  });
+  const location = fields.get("lokalizacja");
+  if (!location) return [];
+  const country = location.split(",").map(s => s.trim()).find(s => s && inEuropeanScope(s));
+  if (!country) return [];
+  const description = content.find("li").toArray().map(el => $(el).text().trim()).join(" ").replace(/\s+/g," ").trim();
+  if (!description) return [];
+  return [{ sourceId:"silverhand", sourceKind:"portal", sourceJobId:ref, url, title,
+    company:"Silverhand", location, country:normalizeCountry(country), rate:fields.get("stawka"),
+    housing:fields.get("zakwaterowanie"), description }];
+}
+
 const CONFIG: {id:string; kind:SourceKind; roots:string[]}[] = [
-  {id:"bilfinger",kind:"employer",roots:["pipefitter","Rohrschlosser","pijpfitter","tuyauteur","industrirørlegger"].map(q => "https://jobs.bilfinger.com/search/?" + new URLSearchParams({q}))},
+  {id:"bilfinger",kind:"employer",roots:["pipefitter","Rohrschlosser","pijpfitter","tuyauteur","industrirørlegger","Rohrleitungsbauer","instrumentatie"].map(q => "https://jobs.bilfinger.com/search/?" + new URLSearchParams({q}))},
   {id:"silverhand",kind:"portal",roots:["https://silverhand.eu/oferty-pracy/", ...[2,3,4,5,6].map(page => `https://silverhand.eu/oferty-pracy/page/${page}/`)]}
 ];
 export function createEuropeanPageAdapters(): SourceAdapter[] {
@@ -45,7 +74,8 @@ export function createEuropeanPageAdapters(): SourceAdapter[] {
     const robots = policy.httpStatus === 404 ? "" : policy.body;
     const details = new Set<string>();
     const add = (html:string,url:string) => {
-      const postings = extractJobPostings(html,url);
+      const postings = extractJobPostings(html,url,new Date(startedAt));
+      if (id === "silverhand" && !postings.length) postings.push(...silverhandDetail(html,url));
       for (const job of postings) if (isRelevantJob({title:job.title,description:job.description}) && inEuropeanScope(job.country)) {
         jobs.set(job.sourceJobId,{...job,sourceId:id,sourceKind:kind});
       }
@@ -60,7 +90,8 @@ export function createEuropeanPageAdapters(): SourceAdapter[] {
         const title = $(el).text().trim();
         if (!isRelevantJob({title,description:title})) return;
         try { const url = new URL($(el).attr("href") || "",root);url.hash="";
-          if (url.origin === origin && url.protocol === "https:" && robotsAllows(robots,url.href)) details.add(url.href);
+          if (url.origin === origin && url.protocol === "https:" && !url.username && !url.password &&
+              (id !== "silverhand" || /^\/job\/[^/]+\/?$/.test(url.pathname)) && robotsAllows(robots,url.href)) details.add(url.href);
         } catch { /* ignore malformed links */ }
       });
     }

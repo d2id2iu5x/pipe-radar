@@ -2,6 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import { fetchSource } from "../../src/sources/http.js";
 
 describe("safe source fetch", () => {
+  it("accepts public content even when a footer includes CDN or contact-form scripts", async () => {
+    const body = '<link href="//cdnjs.cloudflare.com/"><script>const config={"recaptchaAPI":"test"}</script><h1>Pipefitters</h1><a href="/job/">Pipefitter</a>';
+    const response=await fetchSource({url:"https://example.test",fetcher:async()=>new Response(body),timeoutMs:1000});
+    expect(response).toMatchObject({status:"success",body});
+  });
+  it.each([new Response("<title>Just a moment...</title><form id=challenge-form></form>"),
+    new Response("Prove it",{ headers:{"cf-mitigated":"challenge"} }),new Response("Limit",{status:429}),
+    new Response("<div class='g-recaptcha'></div>"),new Response("<h1>Verify you are human</h1>")])("does not retry or parse access gates",async page=>{
+    const response=await fetchSource({url:"https://example.test",fetcher:async()=>page,timeoutMs:1000});
+    expect(response).toMatchObject({status:"blocked",body:"",attempts:1});
+  });
   it("retries one 503 and then succeeds", async () => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(new Response("busy", { status: 503 }))

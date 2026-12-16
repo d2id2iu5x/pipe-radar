@@ -90,8 +90,10 @@ export interface Job {
 export interface SourceHealth {
   id: string;
   kind: SourceKind;
-  status: SourceRunStatus;
+  status: SourceRunStatus | "disabled";
   lastCheckedAt: string;
+  observed?: number;
+  reason?: "authorization" | "limited" | "no-match" | "access" | "layout" | "unavailable";
 }
 
 export interface Snapshot {

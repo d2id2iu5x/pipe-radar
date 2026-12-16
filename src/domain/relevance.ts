@@ -1,5 +1,6 @@
 import { foldEuropean } from "./europe.js";
 export const PIPE_TRADE_TERMS = Object.freeze([
+  "monterzy rurociąg", "monterów rurociąg", "monterzy rur", "monterów rur",
   "pipefitter", "pipe fitter", "pipe-fitter", "monter rurociąg", "monter rur", "industrirørlegger", "rørlegger", "piping",
   "rohrschlosser", "rohrleitungsbauer", "rohrvorrichter", "rohrmonteur", "tuyauteur", "tuyauterie", "pijpfitter", "pijpenfitter", "instrumentatie fitter",
   "industrirörmontör", "rörmontör", "industrirørmontør", "rørmontør", "teollisuusputkiasentaja", "putkiasentaja", "tubista", "tubero",

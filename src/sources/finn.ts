@@ -18,6 +18,7 @@ export function createFinnAdapter(): SourceAdapter {
       let succeeded = 0;
       let failed = 0;
       let blocked = false;
+      let missingMarkup = false;
       for (const searchUrl of SOURCE_CONFIG.finn) {
         const response = await fetchSource({ url: searchUrl, fetcher: context.fetcher, timeoutMs: 10_000 });
         requests += response.attempts;
@@ -29,7 +30,7 @@ export function createFinnAdapter(): SourceAdapter {
           if (!isRelevantJob({ title, description: title })) return;
           try {
             const url = new URL($(element).attr("href") ?? "", searchUrl);
-            if (url.hostname === "www.finn.no" && /^\/job\/ad\/\d+$/.test(url.pathname)) links.add(`${url.origin}${url.pathname}`);
+            if (url.origin === "https://www.finn.no" && !url.username && !url.password && /^\/job\/ad\/\d+$/.test(url.pathname)) links.add(url.origin + url.pathname);
           } catch { /* ignore invalid discovery links */ }
         });
       }
@@ -38,16 +39,21 @@ export function createFinnAdapter(): SourceAdapter {
         requests += response.attempts;
         if (response.status !== "success") { failed += 1; blocked ||= response.status === "blocked"; continue; }
         succeeded += 1;
-        const parsed = extractJobPostings(response.body, url)
+        const detail = extractJobPostings(response.body, url, new Date(startedAt)).filter(job => {
+          const stated = new URL(job.url);
+          return stated.hostname === "www.finn.no" && stated.pathname === new URL(url).pathname;
+        });
+        if (!detail.length) missingMarkup = true;
+        const parsed = detail
           .filter(job => isRelevantJob({ title: job.title, description: job.description }))
-          .map(job => ({ ...job, sourceId: "finn", sourceKind: "portal" as const }));
+          .map(job => ({ ...job, url, sourceJobId:url.split("/").at(-1)!, sourceId:"finn", sourceKind:"portal" as const }));
         jobs.push(...parsed);
       }
-      const status: SourceResult["status"] = succeeded === 0 ? (blocked ? "blocked" : "failed") : failed > 0 || links.size === 0 ? "partial" : "success";
+      const status: SourceResult["status"] = succeeded === 0 ? (blocked ? "blocked" : "failed") : failed > 0 || !jobs.length || missingMarkup || links.size > 25 ? "partial" : "success";
       return {
         sourceId: "finn", sourceKind: "portal", status, jobs, startedAt,
         finishedAt: context.now().toISOString(), http: { requests, succeeded, failed },
-        ...(status !== "success" ? { diagnosticCode: blocked ? "access-blocked" : "finn-partial" } : {})
+        ...(status !== "success" ? { diagnosticCode: blocked ? "access-blocked" : missingMarkup ? "missing-job-markup" : links.size > 25 ? "limited-search" : "finn-partial" } : {})
       };
     }
   };

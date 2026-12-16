@@ -3,6 +3,7 @@ import type { RawJob, SourceKind, SourceResult } from "../domain/types.js";
 import { isRelevantJob } from "../domain/relevance.js";
 import { foldEuropean, normalizeCountry } from "../domain/europe.js";
 import { fetchSource } from "./http.js";
+import { robotsAllows } from "./europe-pages.js";
 import { extractJobPostings } from "./jsonld.js";
 import { SOURCE_CONFIG } from "./source-config.js";
 import type { SourceAdapter } from "./types.js";
@@ -31,52 +32,108 @@ function preserveVaiaIdentity(job: RawJob): RawJob {
   };
 }
 
+function linkAt(value: string, base: string): URL | null {
+  const url = URL.parse(value,base);
+  if (!value || !url || url.origin !== new URL(base).origin || url.username || url.password) return null;
+  url.hash = "";
+  return url;
+}
+
+function discover(id: ConfiguredId, html: string, root: string, links: Set<string>): boolean {
+  if (id === "adecco") {
+    const $ = load(html,{xml:true});
+    const rows = $("urlset > url > loc");
+    rows.each((_,el) => {
+      const url = linkAt($(el).text().trim(),root);
+      if (!url) return;
+      const slug = url.pathname.match(/^\/nb-no\/ledige-stillinger\/([^/]+)\/[^/]+\/?$/)?.[1];
+      if (!slug) return;
+      try {
+        const title = decodeURIComponent(slug).replace(/[-_]/g," ");
+        if (isRelevantJob({title})) links.add(url.href);
+      } catch { /* malformed encoding in sitemap */ }
+    });
+    return rows.length > 0;
+  }
+  const $ = load(html);
+  const base = linkAt($("base[href]").first().attr("href") ?? "",root)?.href ?? root;
+  $("a[href]").each((_,el) => {
+    const a = $(el);
+    const title = (id === "simona" ? a.parent().children("h2.fs-20").text() || a.text() : a.text()).trim();
+    if (!isRelevantJob({title})) return;
+    const url = linkAt(a.attr("href") ?? "",base);
+    if (!url) return;
+    if (id === "mojaNorwegia" && !/^\/ogloszenia_o_prace\/[^/]+-s\d+\.html$/.test(url.pathname)) return;
+    if (id === "soprana" && !/^\/no\/jobbtilbud\/[a-z0-9-]+\/?$/i.test(url.pathname)) return;
+    if (id === "vaia" && !/^\/companies\/moja-norwegia\/.+-\d+\/?$/.test(url.pathname)) return;
+    links.add(url.href);
+  });
+  switch (id) {
+    case "simona": return /Open positions/i.test($(".block-box_list").text()) && $(".block-box_list h2.fs-20").length > 0;
+    case "mojaNorwegia": return $("#mnShovelList h2 > a.title.more[href], h2.sobi2ItemTitle > a[href]").length > 0;
+    case "vaia": return $("main h1").text().trim() === "Moja Norwegia" && $("link[rel=canonical]").attr("href") === root;
+    case "soprana": return $("a[href*='/no/jobbtilbud/']").length > 1;
+  }
+}
+
 function adapter(id: ConfiguredId, roots: readonly string[]): SourceAdapter {
   const kind = KINDS[id];
   return {
-    id,
-    kind,
+    id, kind,
     async scan(context) {
       const startedAt = context.now().toISOString();
-      const jobs: RawJob[] = [];
-      let requests = 0;
-      let succeeded = 0;
-      let failed = 0;
-      let blocked = false;
-      let parsedEvidence = false;
-      for (const root of roots) {
-        const index = await fetchSource({ url: root, fetcher: context.fetcher, timeoutMs: 10_000 });
-        requests += index.attempts;
-        if (index.status !== "success") { failed += 1; blocked ||= index.status === "blocked"; continue; }
-        succeeded += 1;
-        const discovered = new Set<string>();
-        const $ = load(index.body);
-        $("a[href]").each((_, element) => {
-          const title = $(element).text().trim();
-          if (!isRelevantJob({ title, description: title })) return;
-          try {
-            const url = new URL($(element).attr("href") ?? "", root);
-            if (url.origin === new URL(root).origin) discovered.add(url.href);
-          } catch { /* ignore malformed links */ }
-        });
-        parsedEvidence ||= discovered.size > 0 || extractJobPostings(index.body, root).length > 0;
-        for (const url of [...discovered].slice(0, 20)) {
-          const detail = await fetchSource({ url, fetcher: context.fetcher, timeoutMs: 10_000 });
-          requests += detail.attempts;
-          if (detail.status !== "success") { failed += 1; blocked ||= detail.status === "blocked"; continue; }
-          succeeded += 1;
-          jobs.push(...extractJobPostings(detail.body, url)
-            .filter(job => isRelevantJob({ title: job.title, description: job.description }))
-            .map(job => ({ ...(id === "vaia" ? preserveVaiaIdentity(job) : job), sourceId: id, sourceKind: kind })));
-          parsedEvidence ||= extractJobPostings(detail.body, url).length > 0;
-        }
+      const jobs = new Map<string,RawJob>();
+      const discovered = new Set<string>();
+      let requests = 0, succeeded = 0, failed = 0;
+      let blocked = false, missing = false, recognized = false;
+      const origin = new URL(roots[0]!).origin;
+      function finish(status: SourceResult["status"], diagnosticCode?: string): SourceResult {
+        return {sourceId:id, sourceKind:kind, status, jobs:[...jobs.values()], startedAt,
+          finishedAt:context.now().toISOString(), http:{requests,succeeded,failed},
+          ...(diagnosticCode ? {diagnosticCode} : {})};
       }
-      const status: SourceResult["status"] = succeeded === 0 ? (blocked ? "blocked" : "failed") : failed > 0 || !parsedEvidence ? "partial" : "success";
-      return {
-        sourceId: id, sourceKind: kind, status, jobs, startedAt,
-        finishedAt: context.now().toISOString(), http: { requests, succeeded, failed },
-        ...(status !== "success" ? { diagnosticCode: blocked ? "access-blocked" : "configured-page-partial" } : {})
-      };
+      const policy = await fetchSource({url:origin+"/robots.txt",fetcher:context.fetcher,timeoutMs:10000});
+      requests += policy.attempts;
+      if (policy.status !== "success" && policy.httpStatus !== 404) {
+        failed++;
+        return finish(policy.status, "robots-unavailable");
+      }
+      async function read(url:string) {
+        if (!robotsAllows(policy.body,url)) { blocked = true; failed++; return null; }
+        const result = await fetchSource({url,fetcher:context.fetcher,timeoutMs:10000});
+        requests += result.attempts;
+        if (result.status !== "success") { failed++; blocked ||= result.status === "blocked"; return null; }
+        succeeded++;
+        return result.body;
+      }
+      function collect(html:string, url:string, index=false) {
+        const found = extractJobPostings(html,url,new Date(startedAt));
+        for (const raw of found) {
+          if (!isRelevantJob(raw) || !linkAt(raw.url,url) || (index && raw.url === url)) continue;
+          const item = id === "vaia" ? preserveVaiaIdentity(raw) : raw;
+          if (id === "adecco" && /^adeccocms$/i.test(item.company)) item.company = "Adecco";
+          jobs.set(item.sourceJobId, {...item,sourceId:id,sourceKind:kind});
+        }
+        return found.length;
+      }
+      for (const root of roots) {
+        const index = await read(root);
+        if (!index) continue;
+        const knownLayout = discover(id,index,root,discovered);
+        const structured = id !== "adecco" && collect(index,root,true) > 0;
+        recognized ||= knownLayout || structured;
+      }
+      if (!succeeded) return finish(blocked ? "blocked" : "failed",blocked ? "access-blocked" : "index-unavailable");
+      for (const url of [...discovered].slice(0,20)) {
+        const detail = await read(url);
+        if (detail && !collect(detail,url)) missing = true;
+      }
+      if (failed || blocked) return finish("partial",blocked ? "access-blocked" : "page-unavailable");
+      if (missing) return finish("partial","missing-job-markup");
+      if (!recognized && !jobs.size) return finish("partial","unrecognized-index");
+      if (!jobs.size) return finish("partial","no-matching-listings");
+      if (discovered.size > 20 || id === "mojaNorwegia" || id === "vaia") return finish("partial","limited-search");
+      return finish("success");
     }
   };
 }

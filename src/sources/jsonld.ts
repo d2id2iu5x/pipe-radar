@@ -6,7 +6,9 @@ function objects(value: unknown): JsonLdObject[] {
   if (Array.isArray(value)) return value.flatMap(objects);
   if (!value || typeof value !== "object") return [];
   const record = value as JsonLdObject;
-  return [record, ...objects(record["@graph"])];
+  // FINN puts schema data in a named wrapper. Do not recurse into unrelated
+  // fields such as recommendations or publisher metadata.
+  return [record, ...objects(record["@graph"]), ...objects(record["script:ld+json"])];
 }
 function text(value: unknown): string {
   if (typeof value === "string") return value;
@@ -15,6 +17,13 @@ function text(value: unknown): string {
     return text(record.name) || text(record.value);
   }
   return "";
+}
+function plainDescription(value: string): string {
+  let $ = load(value);
+  if (!$("body *").length && /<(?:div|p|ul|br)\b/i.test($.text())) $ = load($.text());
+  $("script,style,noscript").remove();
+  $("p,li,div,br,h1,h2,h3").after(" ");
+  return $.text().replace(/\s+/g," ").trim();
 }
 function identifierValue(value: unknown): string {
   if (typeof value === "string") return value.trim();
@@ -47,7 +56,7 @@ function safeUrl(value: string, base: string): string | null {
   try { const url = new URL(value,base); return /^https?:$/.test(url.protocol) ? url.href : null; } catch { return null; }
 }
 /** Parses only explicit schema.org JobPosting markup, not unrelated text or bonuses. */
-export function extractJobPostings(html: string, pageUrl: string): RawJob[] {
+export function extractJobPostings(html: string, pageUrl: string, asOf?: Date): RawJob[] {
   const $ = load(html);
   const output: RawJob[] = [];
   const sourceId = new URL(pageUrl).hostname.replace(/^www\./, "");
@@ -57,6 +66,11 @@ export function extractJobPostings(html: string, pageUrl: string): RawJob[] {
     for (const posting of objects(parsed)) {
       const types = Array.isArray(posting["@type"]) ? posting["@type"] : [posting["@type"]];
       if (!types.includes("JobPosting")) continue;
+      if (asOf) {
+        const until = text(posting.validThrough).trim();
+        const expires = Date.parse(/^\d{4}-\d\d-\d\d$/.test(until) ? until + "T23:59:59.999Z" : until);
+        if (Number.isFinite(expires) && expires < asOf.getTime()) continue;
+      }
       const url = safeUrl(text(posting.url) || pageUrl,pageUrl);
       if (!url) continue;
       const organization = posting.hiringOrganization && typeof posting.hiringOrganization === "object" ? posting.hiringOrganization as JsonLdObject : {};
@@ -66,7 +80,7 @@ export function extractJobPostings(html: string, pageUrl: string): RawJob[] {
         title: text(posting.title), company: text(organization.name) || "Nie podano",
         country: text(jobAddress.addressCountry) || "Nie podano",
         location: text(jobAddress.addressLocality) || text(jobAddress.addressRegion) || undefined,
-        description: load(text(posting.description)).text(), rate: salary(posting.baseSalary),
+        description: plainDescription(text(posting.description)), rate: salary(posting.baseSalary),
         publishedAt: text(posting.datePosted) || undefined, employmentType: text(posting.employmentType) || undefined
       });
     }

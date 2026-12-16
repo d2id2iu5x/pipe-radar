@@ -12,6 +12,19 @@ function render(meta: Record<string, unknown>) {
 const label = (target: HTMLElement) => target.querySelector("[data-status-label]")?.textContent;
 
 describe("data status view", () => {
+  it("explains scans with and without results and never renders raw diagnostic values", () => {
+    const target=render({generatedAt:NOW,sources:[
+      {id:"nav",status:"blocked",lastCheckedAt:NOW,reason:"authorization"},
+      {id:"bilfinger",status:"partial",lastCheckedAt:NOW,reason:"limited",observed:7},
+      {id:"simona",status:"partial",lastCheckedAt:NOW,reason:"no-match",observed:0},
+      {id:"seed-old",status:"disabled",lastCheckedAt:NOW,reason:"ignore-this"}
+    ]});
+    expect(target.textContent).toContain("Brak dostępu do API NAV");
+    expect(target.textContent).toContain("Odczytane ogłoszenia 7");
+    expect(target.textContent).toContain("Brak dopasowań");
+    expect(target.textContent).toContain("Skaner nie odpytuje ich osobno");
+    expect(target.textContent).not.toContain("ignore-this");
+  });
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(NOW)); });
   afterEach(() => vi.useRealTimers());
 

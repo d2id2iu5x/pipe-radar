@@ -36,6 +36,14 @@ function sourceMode(meta, sources) {
 const SOURCE_LABELS = Object.freeze({
   success: "Pełny wynik", partial: "Wynik częściowy", blocked: "Blokada", failed: "Błąd", disabled: "Wyłączone"
 });
+const SOURCE_NOTES = Object.freeze({
+  authorization: "Brak dostępu do API NAV",
+  limited: "Sprawdzono część katalogu",
+  "no-match": "Brak dopasowań na sprawdzonych stronach",
+  access: "Ograniczenie dostępu",
+  layout: "Nie rozpoznano układu ogłoszeń",
+  unavailable: "Nie udało się odczytać strony"
+});
 
 function groupSources(sources, generatedAt) {
   const groups = { dated: [], earlier: [], seed: [], uncertain: [] };
@@ -82,6 +90,12 @@ function addSourceGroup(details, heading, rows, note) {
       stamp.textContent = new Date(time).toISOString().replace("T", " ").slice(0, 19) + " UTC";
       item.append(stamp);
     }
+    if (Number.isSafeInteger(source.observed) && source.observed >= 0) {
+      item.append(document.createTextNode(" · "),document.createTextNode("Odczytane ogłoszenia"),document.createTextNode(" "+source.observed));
+    }
+    if (Object.hasOwn(SOURCE_NOTES,source.reason)) {
+      item.append(document.createTextNode(" · "),document.createTextNode(SOURCE_NOTES[source.reason]));
+    }
     list.append(item);
   }
   details.append(list);
@@ -116,12 +130,12 @@ export function renderDataStatus(meta, target, { now = Date.now() } = {}) {
   summary.textContent = "Zapisane stany źródeł: " + sources.length;
   details.append(summary);
   const context = document.createElement("small");
-  context.textContent = "Liczby dotyczą zapisów w pobranej bazie. Daty podano w UTC.";
+  context.textContent = "Liczby dotyczą odczytów przed połączeniem duplikatów. Daty podano w UTC.";
   details.append(context);
   addSourceGroup(details, "Datowane zapisy źródeł", groups.dated);
   addSourceGroup(details, "Zapisy sprzed początku przebiegu", groups.earlier);
   addSourceGroup(details, "Import początkowy (seed-)", groups.seed,
-    "Status i data pochodzą z zachowanego wpisu importu. Udział w ostatnim skanie wymaga oddzielnego raportu.");
+    "To historyczne wpisy z importu. Skaner nie odpytuje ich osobno.");
   addSourceGroup(details, "Zapisy o niepełnych lub niespójnych danych", groups.uncertain);
   target.replaceChildren(badge, timestamp, ...(freshness.reason ? [explanation] : []), details);
 }

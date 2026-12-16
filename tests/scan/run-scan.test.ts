@@ -45,6 +45,39 @@ const offers = (count: number) => Array.from({ length: count }, (_, n) => ({
   ...rawJob, sourceJobId: String(n), url: `https://example.test/jobs/${n}`
 }));
 
+it("keeps historical imports distinct from failed adapter runs, including fallback", async () => {
+  const store=new MemoryStore();
+  const seed=normalizeJob({...rawJob,sourceId:"seed-old",sourceJobId:"1"},previousSnapshot.generatedAt);
+  store.lifecycle.jobs[seed.id]=seed;
+  for (const status of ["success","failed"] as const) {
+    const outcome=await runScan({adapters:[adapter("ok",status)],store,now:()=>new Date(now),context:{fetcher:fetch}});
+    expect(outcome.snapshot.status).toBe(status==="success"?"fresh":"fallback");
+    expect(outcome.snapshot.sources.find(s=>s.id==="seed-old")).toMatchObject({status:"disabled",lastCheckedAt:previousSnapshot.generatedAt});
+    expect(outcome.snapshot.sources[0]?.observed).toBe(status==="success"?1:undefined);
+  }
+});
+
+it("does not expire an unchanged NAV job after three empty delta pages", async () => {
+  const store=new MemoryStore();
+  const nav=normalizeJob({...rawJob,sourceId:"nav",sourceJobId:"2"},previousSnapshot.generatedAt);
+  store.lifecycle.jobs[nav.id]=nav;
+  for(let i=0;i<3;i++) await runScan({adapters:[adapter("nav","success",[])],store,now:()=>new Date(now),context:{fetcher:fetch}});
+  expect(store.lifecycle.jobs[nav.id]?.missingSuccessfulScans).toBe(0);
+});
+
+it("respects an explicit withdrawal even during a suspicious drop", async () => {
+  const store=new MemoryStore();
+  const nav=normalizeJob({...rawJob,sourceId:"nav",sourceJobId:"3"},previousSnapshot.generatedAt);
+  store.latest={...previousSnapshot,jobs:[...previousSnapshot.jobs,nav],internal:{lastSuccessfulScanJobCount:20}};
+  store.lifecycle.jobs[nav.id]=nav;
+  const feed:SourceAdapter={id:"nav",kind:"official-api",async scan(){return {sourceId:"nav",sourceKind:"official-api",
+    status:"success", startedAt:now,finishedAt:now,jobs:[],inactiveIds:["nav:3"]}}};
+  const outcome=await runScan({adapters:[feed],store,now:()=>new Date(now),context:{fetcher:fetch}});
+  expect(outcome.reason).toBe("suspicious-drop");
+  expect(outcome.snapshot.jobs).toEqual(previousSnapshot.jobs);
+  expect(store.lifecycle.jobs[nav.id]).toBeUndefined();
+});
+
 // Older snapshots retained both historical listings and the most recent observations.
 function legacyStore(observed: number, status: Snapshot["status"] = "fallback") {
   const store = new MemoryStore();

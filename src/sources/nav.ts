@@ -1,43 +1,38 @@
 import type { RawJob, SourceResult } from "../domain/types.js";
 import { isRelevantJob } from "../domain/relevance.js";
+import { inEuropeanScope } from "../domain/europe.js";
 import { fetchSource } from "./http.js";
-import type { SourceAdapter, SourceContext } from "./types.js";
+import type { SourceAdapter } from "./types.js";
 
-const FEED_URL = "https://pam-stilling-feed.nav.no/api/v1/feed";
+// Official schema: https://pam-stilling-feed.nav.no/api/openapi.json
+const ORIGIN = "https://pam-stilling-feed.nav.no";
+const FEED = "/api/v1/feed";
+const UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+type Row = Record<string, unknown>;
+const row = (value: unknown): Row => value && typeof value === "object" && !Array.isArray(value) ? value as Row : {};
+const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
-interface FeedEntry {
-  uuid?: string;
-  status?: string;
-  title?: string;
-  url?: string;
+function apiPath(value: unknown, detailId?: string): string | null {
+  const url = URL.parse(text(value), ORIGIN);
+  if (!text(value) || !url || url.origin !== ORIGIN || url.username || url.password || url.search || url.hash) return null;
+  const path = url.pathname;
+  if (detailId) return path === "/api/v1/feedentry/" + detailId ? path : null;
+  return path === FEED || (path.startsWith(FEED + "/") && UUID.test(path.slice(FEED.length + 1))) ? path : null;
 }
 
-interface FeedPage { content?: FeedEntry[]; next_url?: string | null }
-
-function iso(context: SourceContext): string { return context.now().toISOString(); }
-
-function empty(context: SourceContext, startedAt: string, diagnosticCode: string): SourceResult {
-  return { sourceId: "nav", sourceKind: "official-api", status: "blocked", jobs: [], inactiveIds: [], startedAt, finishedAt: iso(context), diagnosticCode, http: { requests: 0, succeeded: 0, failed: 0 } };
-}
-
-function rawJob(detail: Record<string, unknown>, entry: FeedEntry): RawJob | null {
-  const uuid = String(detail.uuid ?? entry.uuid ?? "");
-  const title = String(detail.title ?? entry.title ?? "");
-  if (!uuid || !title) return null;
-  const location = detail.location && typeof detail.location === "object" ? detail.location as Record<string, unknown> : {};
-  const description = String(detail.description ?? "");
-  if (!isRelevantJob({ title, description })) return null;
+function rawJob(ad: Row, entry: Row, uuid: string): RawJob | null {
+  const title = text(ad.title) || text(entry.title);
+  if (!title || !isRelevantJob({ title })) return null;
+  const location = row(Array.isArray(ad.workLocations) ? ad.workLocations[0] : null);
+  const country = text(location.country) || "Nie podano";
+  if (!inEuropeanScope(country)) return null;
+  // Link to NAV for the full listing. Do not copy contactList or free text with personal details.
   return {
-    sourceId: "nav",
-    sourceJobId: uuid,
-    sourceKind: "official-api",
-    url: `https://arbeidsplassen.nav.no/stillinger/stilling/${uuid}`,
-    title,
-    company: String(detail.businessName ?? "Nie podano"),
-    country: String(location.country ?? "Norway"),
-    location: String(location.city ?? location.municipal ?? "Nie podano"),
-    description,
-    publishedAt: typeof detail.published === "string" ? detail.published : undefined
+    sourceId: "nav", sourceJobId: uuid, sourceKind: "official-api",
+    url: "https://arbeidsplassen.nav.no/stillinger/stilling/" + uuid,
+    title, company: text(row(ad.employer).name) || text(entry.businessName) || "Nie podano",
+    country, location: text(location.city) || text(location.municipal) || text(entry.municipal) || undefined,
+    employmentType: text(ad.engagementtype) || undefined, publishedAt: text(ad.published) || undefined
   };
 }
 
@@ -46,68 +41,115 @@ export function createNavAdapter(): SourceAdapter {
     id: "nav",
     kind: "official-api",
     async scan(context) {
-      const startedAt = iso(context);
-      const token = context.env?.NAV_FEED_TOKEN;
-      if (!token) return empty(context, startedAt, "missing-nav-token");
-      const jobs: RawJob[] = [];
-      const inactiveIds: string[] = [];
-      let requests = 0;
-      let succeeded = 0;
-      let failed = 0;
-      let pageUrl = new URL(context.cursor?.nextUrl ?? FEED_URL, FEED_URL).href;
-      let nextUrl = "";
-      let etag = context.cursor?.etag ?? "";
-      let lastModified = context.cursor?.lastModified ?? "";
-      const maxPages = Math.max(1, context.maxPages ?? 5);
-      let status: SourceResult["status"] = "success";
+      const start = context.now();
+      const token = context.env?.NAV_FEED_TOKEN?.trim();
+      const jobs = new Map<string, RawJob>();
+      const inactiveIds = new Set<string>();
+      const http = { requests: 0, succeeded: 0, failed: 0 };
+      let cursor: Record<string, string> | undefined;
+      function result(status: SourceResult["status"], diagnosticCode?: string): SourceResult {
+        return {
+          sourceId: "nav", sourceKind: "official-api", status, jobs: [...jobs.values()], inactiveIds: [...inactiveIds],
+          startedAt: start.toISOString(), finishedAt: context.now().toISOString(), http,
+          ...(cursor ? { cursor } : {}), ...(diagnosticCode ? { diagnosticCode } : {})
+        };
+      }
+      if (!token) return result("blocked", "missing-nav-token");
 
-      for (let page = 0; page < maxPages && pageUrl; page += 1) {
-        const headers = new Headers({ Authorization: `Bearer ${token}`, Accept: "application/json" });
-        if (page === 0 && etag) headers.set("If-None-Match", etag);
-        if (page === 0 && lastModified) headers.set("If-Modified-Since", lastModified);
-        const response = await fetchSource({ url: pageUrl, fetcher: context.fetcher, timeoutMs: 10_000, headers });
-        requests += response.attempts;
-        if (response.httpStatus === 304) { succeeded += 1; break; }
-        if (response.status !== "success") {
-          failed += 1;
-          status = response.status;
-          break;
+      // Only call strictly checked paths. Never forward a bearer token through redirects.
+      const request = async (path: string, validators?: Record<string, string>) => {
+        const headers = new Headers({ Authorization: "Bearer " + token, Accept: "application/json" });
+        if (validators?.etag) headers.set("If-None-Match", validators.etag);
+        if (validators?.lastModified) headers.set("If-Modified-Since", validators.lastModified);
+        const response = await fetchSource({
+          url: ORIGIN + path, timeoutMs: 10_000, headers,
+          fetcher: (url, options) => context.fetcher(url, { ...options, redirect: "error" })
+        });
+        http.requests += response.attempts;
+        if (response.status === "success" || response.httpStatus === 304) http.succeeded++;
+        else http.failed++;
+        return response;
+      };
+      const withdraw = (id: string) => {
+        jobs.delete(id);
+        inactiveIds.add("nav:" + id);
+      };
+
+      // Without a date this feed starts years in the past. Poll the last page
+      // again until it provides a successor. Validators belong to one page only.
+      const first = apiPath(context.cursor?.nextUrl ?? FEED);
+      if (!first) return result("failed", "nav-invalid-cursor");
+      cursor = context.cursor && Object.keys(context.cursor).length
+        ? { ...context.cursor, nextUrl: first }
+        : { nextUrl: first, lastModified: new Date(start.getTime() - 86_400_000).toUTCString() };
+      const maxPages = Math.max(1, Math.min(50, context.maxPages ?? 5));
+      const visited = new Set<string>();
+      for (let page = 0; page < maxPages; page++) {
+        const path: string = cursor.nextUrl!;
+        if (visited.has(path)) return result("partial", "nav-page-cycle");
+        visited.add(path);
+        const response = await request(path, cursor);
+        if (response.httpStatus === 304) return result("success");
+        if (response.status !== "success") return result(page ? "partial" : response.status, response.diagnosticCode || "nav-feed-failed");
+        let feed: Row;
+        try { feed = row(JSON.parse(response.body)); }
+        catch { return result(page ? "partial" : "failed", "nav-invalid-feed"); }
+        if (!Array.isArray(feed.items)) return result(page ? "partial" : "failed", "nav-invalid-feed");
+
+        let issue = "";
+        // Details always reflect the latest state. Avoid requesting earlier
+        // revisions of the same vacancy or one already withdrawn on this page.
+        const latest = new Map<string, Row>();
+        for (const item of feed.items) {
+          const line = row(item), entry = row(line._feed_entry), id = text(entry.uuid);
+          if (!UUID.test(id)) { issue = "nav-invalid-entry"; continue; }
+          latest.set(id, line);
         }
-        succeeded += 1;
-        etag = response.headers.get("etag") ?? etag;
-        lastModified = response.headers.get("last-modified") ?? lastModified;
-        let feed: FeedPage;
-        try { feed = JSON.parse(response.body) as FeedPage; } catch { failed += 1; status = "failed"; break; }
-        nextUrl = typeof feed.next_url === "string" ? feed.next_url : "";
-        for (const entry of feed.content ?? []) {
-          if (!entry.uuid) continue;
-          if (entry.status !== "ACTIVE") {
-            inactiveIds.push(`nav:${entry.uuid}`);
+        let blocked = false;
+        for (const [id, line] of latest) {
+          const entry = row(line._feed_entry);
+          if (entry.status === "INACTIVE") { withdraw(id); continue; }
+          if (entry.status !== "ACTIVE") { issue = "nav-invalid-entry"; continue; }
+          if (blocked || !isRelevantJob({ title: text(entry.title) || text(line.title) })) continue;
+          const detailPath = apiPath(line.url, id);
+          if (!detailPath) { issue = "nav-invalid-detail-url"; continue; }
+          const detail = await request(detailPath);
+          if (detail.status !== "success") {
+            blocked = detail.status === "blocked";
+            issue = detail.diagnosticCode || "nav-detail-failed";
             continue;
           }
-          if (!isRelevantJob({ title: entry.title ?? "", description: "" })) continue;
-          const detailUrl = entry.url ?? `https://pam-stilling-feed.nav.no/api/v1/ads/${entry.uuid}`;
-          const detailResponse = await fetchSource({ url: detailUrl, fetcher: context.fetcher, timeoutMs: 10_000, headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } });
-          requests += detailResponse.attempts;
-          if (detailResponse.status !== "success") { failed += 1; status = "partial"; continue; }
-          succeeded += 1;
-          try {
-            const parsed = JSON.parse(detailResponse.body) as Record<string, unknown>;
-            const job = rawJob(parsed, entry);
-            if (job) jobs.push(job);
-          } catch { failed += 1; status = "partial"; }
+          let record: Row;
+          try { record = row(JSON.parse(detail.body)); }
+          catch { issue = "nav-invalid-detail"; continue; }
+          if (record.uuid !== id) { issue = "nav-invalid-detail"; continue; }
+          if (record.status === "INACTIVE") { withdraw(id); continue; }
+          // The production schema uses ad_content, the earlier guide calls it json.
+          const ad = row("ad_content" in record ? record.ad_content : record.json);
+          if (record.status !== "ACTIVE" || ad.uuid !== id || !text(ad.title)) { issue = "nav-invalid-detail"; continue; }
+          if (Date.parse(text(ad.expires)) <= start.getTime()) { withdraw(id); continue; }
+          const job = rawJob(ad, entry, id);
+          if (job) {
+            jobs.set(id, job);
+            inactiveIds.delete("nav:" + id);
+          }
         }
-        pageUrl = nextUrl ? new URL(nextUrl, FEED_URL).href : "";
+        // Keep the checkpoint before any incomplete page so detail failures can recover.
+        if (issue) return result("partial", issue);
+        if (feed.next_url == null) {
+          const current = apiPath(feed.feed_url ?? path);
+          if (!current) return result("partial", "nav-invalid-cursor");
+          cursor = { nextUrl: current };
+          const etag = response.headers.get("etag"), lastModified = response.headers.get("last-modified");
+          if (etag) cursor.etag = etag;
+          if (lastModified) cursor.lastModified = lastModified;
+          return result("success");
+        }
+        const next = apiPath(feed.next_url);
+        if (!next || visited.has(next)) return result("partial", "nav-invalid-cursor");
+        cursor = { nextUrl: next };
       }
-
-      if (status === "success" && nextUrl) status = "partial";
-
-      return {
-        sourceId: "nav", sourceKind: "official-api", status, jobs, inactiveIds,
-        startedAt, finishedAt: iso(context), http: { requests, succeeded, failed },
-        cursor: { ...(nextUrl ? { nextUrl } : {}), ...(etag ? { etag } : {}), ...(lastModified ? { lastModified } : {}) },
-        ...(status !== "success" ? { diagnosticCode: status === "blocked" ? "access-blocked" : "nav-feed-failed" } : {})
-      };
+      return result("partial", "nav-page-limit");
     }
   };
 }

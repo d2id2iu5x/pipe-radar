@@ -1,3 +1,5 @@
+import { load } from "cheerio";
+
 export type FetchStatus = "success" | "blocked" | "failed";
 
 export interface FetchSourceRequest {
@@ -16,8 +18,19 @@ export interface ClassifiedResponse {
   attempts: number;
 }
 
-const RETRYABLE = new Set([429, 502, 503, 504]);
-const BLOCKED_TEXT = /captcha|verify you are human|access denied|cloudflare|sign in to continue|logg inn for å fortsette/i;
+const RETRYABLE = new Set([502, 503, 504]);
+// Search for gates, not references to a CDN or a contact form's optional script.
+function accessGate(response: Response, body: string): boolean {
+  if ([401,403,429].includes(response.status) || response.headers.get("cf-mitigated") === "challenge") return true;
+  if (!/captcha|verify (?:that )?you are (?:a )?human|access denied|cloudflare|sign in to continue|logg inn for å fortsette|challenge-platform|just a moment|cf-chl/i.test(body)) return false;
+  if (/^\s*[\[{]/.test(body)) return false; // JSON vacancy descriptions are data.
+  const $ = load(body);
+  if ($('#challenge-form, #cf-challenge-running, #challenge-running, #cf-wrapper #cf-error-details, script[src*="/cdn-cgi/challenge-platform/"]').length) return true;
+  $("script,style,link,template,svg").remove();
+  const visible = ($("title").text()+" "+$("body").text()).replace(/\s+/g," ").trim();
+  return /\b(?:captcha|verify (?:that )?you are (?:a )?human|access denied|sign in to continue|logg inn for å fortsette|just a moment[.…]|attention required!.*cloudflare)/i.test(visible)
+    || ($(".g-recaptcha, .h-captcha, .cf-turnstile, iframe[src*='captcha']").length > 0 && visible.length < 200);
+}
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -36,7 +49,7 @@ export async function fetchSource(request: FetchSourceRequest): Promise<Classifi
       if (!headers.has("User-Agent")) headers.set("User-Agent", "PIPE RADAR/2.4 (+https://pipe-radar.netlify.app/; compliant job availability monitor)");
       const response = await fetcher(request.url, { headers, signal: AbortSignal.timeout(request.timeoutMs) });
       const body = await response.text();
-      if (BLOCKED_TEXT.test(body) || [401, 403].includes(response.status)) {
+      if (accessGate(response, body)) {
         return { status: "blocked", httpStatus: response.status, body: "", headers: response.headers, diagnosticCode: "access-blocked", attempts: attempt };
       }
       if (response.ok) return { status: "success", httpStatus: response.status, body, headers: response.headers, attempts: attempt };

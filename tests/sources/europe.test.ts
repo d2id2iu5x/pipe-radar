@@ -1,8 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 import { createJobtechAdapter } from "../../src/sources/jobtech.js";
-import { createEuropeanPageAdapters, robotsAllows } from "../../src/sources/europe-pages.js";
+import { createEuropeanPageAdapters, robotsAllows, silverhandDetail } from "../../src/sources/europe-pages.js";
 import { extractJobPostings } from "../../src/sources/jsonld.js";
 const now = () => new Date("2026-09-30T00:00:00Z");
+it("reads Silverhand's labelled wages separately from the allowance, only on an open job detail", () => {
+  const field=(k:string,v:string)=>'<div class="job-sum-up__item-content"><p>'+v+'</p><span>'+k+'</span></div>';
+  const html='<body class="single-job"><main><h1>Monter rur</h1><div class="job-item__button"><a>Aplikuj</a></div>'+
+    '<section class="entry-content">Numer referencyjny oferty: 987<ul><li>Montaż</li></ul></section>'+
+    field("dieta","200 NOK / dzień")+field("stawka","300 NOK brutto / godzinę")+field("lokalizacja","Oslo, Norwegia")+field("zakwaterowanie","opłacone")+"</main></body>";
+  const url="https://silverhand.eu/job/fixture/";
+  expect(silverhandDetail(html,url)).toMatchObject([{sourceJobId:"987",country:"Norwegia",rate:"300 NOK brutto / godzinę",housing:"opłacone"}]);
+  expect(silverhandDetail(html.replace("stawka","premia"),url)[0]?.rate).toBeUndefined();
+  for(const closed of [html.replace("Aplikuj","Oferta wygasła"),html.replace("Montaż","Rekrutacja zakończona"),html.replace("987","")]) expect(silverhandDetail(closed,url)).toEqual([]);
+  expect(silverhandDetail(html,"https://silverhand.eu/oferty-pracy/")).toEqual([]);
+});
 const hit = {id:"1",headline:"Industrirörmontör",webpage_url:"https://arbetsformedlingen.se/platsbanken/annonser/1",description:{text:"Industrial piping"},employer:{name:"Test AB"},workplace_address:{country_code:"SE",city:"Malmö"}};
 describe("European sources", () => {
   it("imports and deduplicates JobTech results without inventing commercial terms", async () => {
@@ -54,6 +65,7 @@ describe("European sources", () => {
     const fetcher=vi.fn<typeof fetch>(async input => new Response(String(input).endsWith('robots.txt')?'User-agent: *\nAllow: /':String(input).includes('/job/1')?html:'<a href="/job/1">Rohrschlosser</a>'));
     const result=await createEuropeanPageAdapters()[0]!.scan({fetcher,now});
     expect(result.status).toBe('partial');expect(result.jobs).toHaveLength(1);
-    expect(fetcher).toHaveBeenCalledTimes(7);
+    expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).searchParams.get("q"))).toEqual(expect.arrayContaining(["Rohrleitungsbauer","instrumentatie"]));
+    expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("/job/1"))).toHaveLength(1);
   });
 });
