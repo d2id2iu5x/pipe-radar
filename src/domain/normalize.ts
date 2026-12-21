@@ -40,6 +40,7 @@ function normalizeSkills(value?: string | string[]): string[] {
 
 export function normalizeJob(raw: RawJob, seenAt: string): Job {
   const rotation = displayTerm(raw.rotation);
+  const legacyFit = typeof raw.legacyFit === "number" && Number.isFinite(raw.legacyFit) ? raw.legacyFit : null;
   const job: Job = {
     id: `${raw.sourceId}:${raw.sourceJobId}`,
     sourceId: raw.sourceId,
@@ -68,8 +69,10 @@ export function normalizeJob(raw: RawJob, seenAt: string): Job {
     missingSuccessfulScans: 0,
     status: raw.conflicts?.length ? "uncertain" : "new",
     conflicts: [...new Set(raw.conflicts ?? [])],
-    fit: { base: raw.legacyFit ?? 0, adjustments: [], raw: raw.legacyFit ?? 0, score: 0 },
-    legacyFit: raw.legacyFit ?? 0
+    // A pending calculation is not an observed zero. Score after deduplication.
+    fit: { model: legacyFit === null ? "content-v1" : "legacy", state: "unknown",
+      base: legacyFit ?? 0, adjustments: [], raw: legacyFit ?? 0, score: null },
+    legacyFit
   };
   return job;
 }

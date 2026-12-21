@@ -30,7 +30,7 @@ export async function loadSeedSnapshot(): Promise<Snapshot> {
       rotation: String(item.rotation ?? "Nie podano"), rate: String(item.rate ?? "Nie podano"),
       housing: String(item.housing ?? "Nie podano"), travel: String(item.travel ?? "Nie podano"),
       skills: String(item.skills ?? ""), tags: Array.isArray(item.tags) ? item.tags.map(String) : [],
-      legacyFit: Number(item.fit ?? 0)
+      legacyFit: typeof item.fit === "number" ? item.fit : undefined
     }, generatedAt);
     job.id = String(item.id);
     job.status = meta.archived ? "archived" : "active";

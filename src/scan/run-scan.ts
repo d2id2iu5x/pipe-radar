@@ -137,6 +137,14 @@ export async function runScan(deps: RunScanDependencies): Promise<ScanOutcome> {
       inactiveIds: results.flatMap(result => result.inactiveIds ?? []),
       now: scanTime.toISOString()
     });
+    // A partial scan can retain old jobs, including unchanged NAV entries.
+    // The lifecycle array and map contain the same new objects. Never change timestamps.
+    for (const job of lifecycle.jobs) {
+      if (job.status !== "archived" && !job.fit.model) {
+        job.fit = calculateFit(job);
+        if (job.fit.model === "content-v1") job.legacyFit = null;
+      }
+    }
     lifecycle.state.cursors = {
       ...(previousLifecycle.cursors ?? {}),
       ...Object.fromEntries(results.filter(result => result.cursor).map(result => [result.sourceId, result.cursor!]))

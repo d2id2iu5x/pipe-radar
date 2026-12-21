@@ -54,7 +54,10 @@ export interface FitBreakdown {
   base: number;
   adjustments: FitAdjustment[];
   raw: number;
-  score: number;
+  // Optional discriminators allow reading snapshots written before content FIT.
+  model?: "legacy" | "content-v1";
+  state?: "scored" | "unknown" | "mismatch";
+  score: number | null;
 }
 
 export interface Job {
@@ -84,7 +87,7 @@ export interface Job {
   status: JobStatus;
   conflicts: string[];
   fit: FitBreakdown;
-  legacyFit: number;
+  legacyFit: number | null;
 }
 
 export interface SourceHealth {

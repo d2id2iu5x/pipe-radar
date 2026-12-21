@@ -215,3 +215,22 @@ describe("scan pipeline", () => {
     expect(outcome.snapshot.jobs.some(job => job.sourceJobId === "seed-12")).toBe(true);
   });
 });
+
+it("scores both new observations and retained pre-model zeros without advancing old dates", async () => {
+  const store = new MemoryStore();
+  const prior = normalizeJob({ ...rawJob, sourceId: "old", description: "Ermeto" }, previousSnapshot.generatedAt);
+  prior.legacyFit = 0;
+  prior.fit = { base: 0, adjustments: [], raw: 0, score: 0 };
+  prior.status = "active";
+  store.lifecycle.jobs[prior.id] = prior;
+  const observed = { ...rawJob, description: "Hydraulic fittings and prefabrication" };
+  const outcome = await runScan({ adapters: [adapter("ok", "success", [observed])], store,
+    now: () => new Date(now), context: { fetcher: fetch } });
+  expect(outcome.snapshot.jobs.find(j => j.id === "ok:pipe-42")?.fit.score).toBe(70);
+  const old = outcome.snapshot.jobs.find(j => j.id === prior.id);
+  expect(old).toMatchObject({ status: "active", lastVerifiedAt: prior.lastVerifiedAt,
+    lastSeenAt: prior.lastSeenAt, legacyFit: null, fit: { score: 60, model: "content-v1" } });
+  expect(store.lifecycle.jobs[prior.id]).toEqual(old);
+  expect(prior.fit.score).toBe(0);
+  expect(prior.legacyFit).toBe(0);
+});

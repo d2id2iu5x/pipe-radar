@@ -1,3 +1,4 @@
+import { contentFit } from "./content-fit.js";
 import type { FitBreakdown, Job } from "./types.js";
 
 export interface FitProfile {
@@ -12,6 +13,9 @@ const DEFAULT_SKILLS = ["izometria", "ermeto", "hydraulika", "prefabrykacja"];
 const DEFAULT_PROFILE: FitProfile = { experience: 5, language: "english", rotation: "", focus: "", skills: DEFAULT_SKILLS };
 
 export function calculateFit(job: Job, profile: FitProfile = DEFAULT_PROFILE): FitBreakdown {
+  const inferred = contentFit(job, profile);
+  if (inferred) return inferred;
+  // Only an explicit manual baseline uses the original relative adjustments.
   const text = `${job.skills.join(" ")} ${job.tags.join(" ")}`.toLocaleLowerCase("pl-PL");
   const title = job.title.toLocaleLowerCase("pl-PL");
   const adjustments: FitBreakdown["adjustments"] = [];
@@ -31,7 +35,7 @@ export function calculateFit(job: Job, profile: FitProfile = DEFAULT_PROFILE): F
   const norwegian = /język\w*\s+norwesk|norweski(?:\/|\b)|norwegian|skandynawski/.test(text);
   if (profile.language === "norwegian" && norwegian) add("Język wskazany w zakresie", 2);
   if (profile.language === "basic" && (english || norwegian)) add("Podstawowy język a zapisane wymaganie", -7);
-  const base = Number.isFinite(job.legacyFit) ? job.legacyFit : 0;
+  const base = job.legacyFit!;
   const raw = base + adjustments.reduce((sum, item) => sum + item.points, 0);
-  return { base, adjustments, raw, score: Math.max(0, Math.min(100, Math.round(raw))) };
+  return { model: "legacy", state: "scored", base, adjustments, raw, score: Math.max(0, Math.min(100, Math.round(raw))) };
 }

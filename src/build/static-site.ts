@@ -8,6 +8,7 @@ export function pipeRadarStaticFiles(root: string): StaticFile[] {
     { source: join(root, "assets/family/home-hero-pipeline.webp"), target: "assets/family/home-hero-pipeline.webp" },
     { source: join(root, "index.html"), target: "index.html" },
     { source: join(root, "src/domain/europe.js"), target: "src/domain/europe.js" },
+    { source: join(root, "src/domain/content-fit.js"), target: "src/domain/content-fit.js" },
     { source: join(root, "src/client/europe-view.js"), target: "src/client/europe-view.js" },
     { source: join(root, "assets/i18n.js"), target: "assets/i18n.js" },
     { source: join(root, "data/jobs.json"), target: "data/jobs.json" },

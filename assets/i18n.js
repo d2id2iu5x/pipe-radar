@@ -5,6 +5,22 @@
     en: "PIPE RADAR v2.4.0 — automatic job snapshots"
   };
   const EN = new Map(Object.entries({
+    "prefabrykacja": "prefabrication",
+    "hydraulika": "hydraulics",
+    "izometria": "isometrics",
+    "Sprawdź wymagania i rotację w źródle.": "Check requirements and rotation in the original listing.",
+    "Suma przed ograniczeniem do 0–100": "Total before the 0–100 limit",
+    "Ocena na podstawie treści ogłoszenia": "Score based on the job listing",
+    "Rozbieżność z profilem": "Profile mismatch",
+    "Brak danych do oceny FIT": "Insufficient evidence for FIT",
+    "Język pracy": "Working language",
+    "Minimalny staż": "Minimum experience",
+    "Inna rola zawodowa": "Different occupation",
+    "Stanowisko monterskie": "Fitter role",
+    "Brak informacji o warunku nie odejmuje punktów. Kreska oznacza brak podstaw do oceny. Starsze wpisy z ręczną bazą zachowują poprzednie zasady.": "Missing details incur no penalty. A dash indicates insufficient evidence. Older manual scores retain their original rules.",
+    "Staż daje +5 lub −12 pkt, język +5, −7 albo −15, wybrana rotacja +5 lub −8, środowisko +5 lub −4. Wynik mieści się w zakresie 0–100.": "Experience adds +5 or −12 points, language +5, −7 or −15, selected rotation +5 or −8 and work setting +5 or −4. Scores are limited to 0–100.",
+    "Stanowisko monterskie daje 50 pkt, każda z maksymalnie czterech różnych kompetencji po 10. Jednoznacznie inna rola daje 0.": "A fitter title adds 50 points. Up to four distinct skills add 10 each. A clearly different role scores 0.",
+    "FIT ocenia zgodność z profilem montera na podstawie tytułu, opisu, umiejętności i tagów. Wynik nie potwierdza spełnienia warunków zatrudnienia.": "FIT evaluates a pipefitter profile using the title, description, skills and tags. A score does not confirm eligibility.",
     "Stawki brutto, netto i bez określonej podstawy nie są równoważne. Filtr NOK/h porównuje wyłącznie podane liczby; nie przelicza podatków, walut ani okresów płatności. Przed porównaniem potwierdź tę samą walutę, jednostkę i podstawę brutto/netto w źródłach.":"Gross, net and unspecified pay bases are not equivalent. The NOK/h filter compares stated numbers only; it does not convert taxes, currencies or payment periods. Before comparing, confirm the same currency, unit and gross/net basis in the sources.",
     "Pochodzenie nieznane":"Unknown origin",
     "Nie podano":"Not specified",

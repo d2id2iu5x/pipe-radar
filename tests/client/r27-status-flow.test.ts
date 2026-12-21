@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDataStatusView, renderDataStatus } from "../../src/client/status-view.js";
+import { contentFit } from "../../src/domain/content-fit.js";
 import { loadJobs } from "../../src/client/remote-data.js";
 
 const NOW = "2026-10-16T12:00:00.000Z";
@@ -143,6 +144,7 @@ describe("R27 live status and app integration (offline fixtures)", () => {
     const fetcher = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(payload))).mockRejectedValue(new Error("fixture offline"));
     w.loadJobs = (options: any) => loadJobs({ ...options, fetcher });
     w.createDataStatusView = view;
+    w.contentFit = contentFit;
     const module = [...html.matchAll(/<script type="module">([\s\S]*?)<\/script>/g)].find(match => match[1]?.includes("refreshJobs"))![1]!;
     window.eval(module.replace(/^import .*;$/gm, ""));
     await vi.waitFor(() => expect((document.getElementById("refreshJobs") as HTMLButtonElement).disabled).toBe(false));

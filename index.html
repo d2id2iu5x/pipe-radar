@@ -167,7 +167,7 @@ textarea:focus-visible,summary:focus-visible{outline:3px solid var(--accent2);ou
   </div>
   <div class="filter-grid">
     <div class="field"><label for="minRate">Minimalna podstawa (NOK/h)</label><select id="minRate"><option value="0">Dowolna</option><option value="280">280+ NOK/h</option><option value="300">300+ NOK/h</option></select></div>
-    <div class="field"><label for="minFit">Minimalny FIT (punkty /100)</label><select id="minFit"><option value="0">Dowolne</option><option value="85">85/100+</option><option value="90">90/100+</option><option value="95">95/100+</option></select></div>
+    <div class="field"><label for="minFit">Minimalny FIT (punkty /100)</label><select id="minFit"><option value="0">Dowolne</option><option value="50">50/100+</option><option value="60">60/100+</option><option value="70">70/100+</option><option value="80">80/100+</option><option value="85">85/100+</option><option value="90">90/100+</option><option value="95">95/100+</option></select></div>
     <div class="field"><label for="rotationFilter">Rotacja</label><select id="rotationFilter"><option value="">Dowolna</option><option value="free50">Minimum 50% czasu wolnego (A/B: te same jednostki)</option><option value="2/3">2/3</option><option value="3/1">3/1</option><option value="4/2">4/2</option><option value="6/2">6/2</option></select></div>
     <div class="field"><label for="benefitFilter">Warunki pakietu</label><select id="benefitFilter"><option value="">Dowolne</option><option value="housing">Opłacone zakwaterowanie</option><option value="travel">Opłacony transport</option><option value="complete">Zakwaterowanie + transport</option></select></div>
     <div class="field"><label for="sourceFilter">Źródło / potrzeba weryfikacji</label><select id="sourceFilter"><option value="">Wszystkie źródła</option><option value="primary">Tylko źródła pierwotne</option><option value="check">Do ręcznej weryfikacji</option></select></div>
@@ -288,7 +288,7 @@ textarea:focus-visible,summary:focus-visible{outline:3px solid var(--accent2);ou
 
   <div class="section">
     <div class="panel">
-      <h3>FIT — jawna heurystyka /100</h3><ul><li>Ręczna baza job.fit z v2.2 nie ma rozpisanego uzasadnienia. Nie jest to zweryfikowane dopasowanie ani szansa zatrudnienia.</li><li>Na każdej karcie rozwiń „Skąd FIT?”, aby zobaczyć bazę, korekty i ograniczenie wyniku do 0–100.</li><li>Kompetencje: +3 za różnicę liczby dopasowanych słów względem profilu domyślnego. Powtórzenia nie dają punktów.</li><li>Znana rotacja: +5 / −8; jawne środowisko: +5 / −4; za małe wymagane doświadczenie: −12; język wskazany w zakresie: +2 za norweski lub −7 przy podstawowym języku.</li><li>Brak danych nie daje korekty za dany warunek. Pełny, udokumentowany model punktowania wymaga osobnej pracy.</li></ul>
+      <h3>FIT — jawna heurystyka /100</h3><ul><li>FIT ocenia zgodność z profilem montera na podstawie tytułu, opisu, umiejętności i tagów. Wynik nie potwierdza spełnienia warunków zatrudnienia.</li><li>Stanowisko monterskie daje 50 pkt, każda z maksymalnie czterech różnych kompetencji po 10. Jednoznacznie inna rola daje 0.</li><li>Staż daje +5 lub −12 pkt, język +5, −7 albo −15, wybrana rotacja +5 lub −8, środowisko +5 lub −4. Wynik mieści się w zakresie 0–100.</li><li>Brak informacji o warunku nie odejmuje punktów. Kreska oznacza brak podstaw do oceny. Starsze wpisy z ręczną bazą zachowują poprzednie zasady.</li></ul>
     </div>
     <div class="panel">
       <h3>⚠️ Reguła anty-bzdura</h3>
@@ -569,7 +569,16 @@ function isPrimary(job) {return ['nav','employer'].includes(job.meta.origin);}
 function needsReview(job,now=Date.now()) {const age=verificationAge(job,now); return Boolean(job.meta.checkDate || age===null || age<0 || age>7 || !isPrimary(job));}
 function freshness(job) {const age=verificationAge(job);return age===null?'Brak poprawnej daty':age<0?'Sprawdź datę':age+' dni od zapisanej weryfikacji';}
 function jobText(job) {return normalize([job.title,job.company,job.location,job.country,job.type,job.rate,job.rotation,job.housing,job.travel,job.skills,...job.tags,job.source].join(' '));}
+const remoteFits = new WeakMap();
 function fitBreakdown(job,p=profile) {
+  if(job.fitInput){
+    const cached=remoteFits.get(job);
+    if(cached && cached.profile===p)return cached.fit;
+    const evaluate=window.PIPE_RADAR_APP.contentFit;
+    if(!evaluate)return job.fitInput.fit || {score:null, state:'unknown', adjustments:[]};
+    const fit=evaluate(job.fitInput,{...p,skills:skillList(p.skills)});
+    if(fit){remoteFits.set(job,{profile:p,fit});return fit;}
+  }
   const text=normalize(job.skills+' '+job.tags.join(' '));
   const adjustments=[];
   const add=(label,points)=>{if(points)adjustments.push({label,points});};
@@ -595,12 +604,17 @@ function fitBreakdown(job,p=profile) {
   return {base,adjustments,raw,score:Math.max(0,Math.min(100,Math.round(raw)))};
 }
 function getFit(job) {return fitBreakdown(job).score;}
+function compareFit(a,b){
+  const x=getFit(a), y=getFit(b);
+  if(x===null||y===null)return Number(x===null)-Number(y===null);
+  return (filters.sort==='desc'?-1:1)*(x-y);
+}
 function filterJobs(jobs,state,now=Date.now()) {
   return jobs.filter(j=>{
     const fullHousing=j.meta.housing==='provided',fullTravel=j.meta.travel==='provided';
     return (state.archive==='all'||(state.archive==='archived'?Boolean(j.meta.archived):!j.meta.archived))&&
       (!state.q||jobText(j).includes(normalize(state.q)))&&(!state.country||j.country===state.country)&&(!state.type||j.type===state.type)&&
-      rateMeets(j,state.minRate)&&getFit(j)>=state.minFit&&rotationMeets(j.rotation,state.rotation)&&
+      rateMeets(j,state.minRate)&&(!state.minFit||(getFit(j)??-1)>=state.minFit)&&rotationMeets(j.rotation,state.rotation)&&
       (!state.benefit||(state.benefit==='housing'?fullHousing:state.benefit==='travel'?fullTravel:fullHousing&&fullTravel))&&
       (!state.source||(state.source==='primary'?isPrimary(j):needsReview(j,now)))&&
       (!state.iso||/izometr|\biso\b|rysunk|technical drawing/i.test(j.skills+' '+j.tags.join(' ')))&&(!state.newOnly||j.meta.isNew);
@@ -618,7 +632,7 @@ function syncControls() {
 function render(read=true) {
   if(read)readFilters();
   current=filterJobs(JOBS,filters);
-  if(filters.sort!=='original')current.sort((a,b)=>(filters.sort==='desc'?-1:1)*(getFit(a)-getFit(b)));
+  if(filters.sort!=='original')current.sort(compareFit);
   syncControls(); draw();
 }
 function quick(term) {
@@ -674,36 +688,44 @@ function toggleCompare(id){
   else{$('comparisonSummary').textContent='Limit: trzy oferty. Usuń jedną, aby dodać kolejną.';return;}
   drawComparison();drawCards();
 }
-function compareTop3(){comparisonIds=[...current].sort((a,b)=>getFit(b)-getFit(a)).slice(0,3).map(j=>j.id);drawComparison();drawCards();}
+function compareTop3(){comparisonIds=current.filter(j=>getFit(j)!==null&&fitBreakdown(j).state!=='mismatch').sort((a,b)=>getFit(b)-getFit(a)).slice(0,3).map(j=>j.id);drawComparison();drawCards();}
 function clearComparison(){comparisonIds=[];drawComparison();drawCards();}
 function drawComparison(){
   const jobs=comparisonIds.map(findJob).filter(Boolean);
   $('comparisonSummary').textContent=jobs.length?'Porównujesz '+jobs.length+' / 3 wpisy. Top 3 wybiera z aktualnej listy.':'Wybierz do trzech ofert lub użyj Top 3 z aktualnej listy.';
-  $('comparisonGrid').innerHTML=jobs.length?jobs.map(j=>`<article class="compare-item" data-compare-id="${esc(j.id)}"><h4>${esc(j.title)}</h4><small>${esc(j.company)} · FIT ${getFit(j)}/100</small><dl><dt>Podstawa</dt><dd>${esc(j.rate)}</dd><dt>Rotacja</dt><dd>${esc(j.rotation)}</dd><dt>Mieszkanie</dt><dd>${esc(j.housing)} (${BENEFITS[j.meta.housing]})</dd><dt>Transport</dt><dd>${esc(j.travel)} (${BENEFITS[j.meta.travel]})</dd><dt>Źródło</dt><dd>${esc(j.source)}</dd><dt>Rekrutacja</dt><dd>${j.meta.archived?'Archiwum':'Sprawdź w źródle'}</dd></dl><div class="action-row"><button class="secondary" data-action="compare" data-id="${esc(j.id)}">Usuń z porównania</button>${sourceLink(j)}</div></article>`).join(''):'<div class="empty">Nie wybrano ofert do porównania.</div>';
+  $('comparisonGrid').innerHTML=jobs.length?jobs.map(j=>`<article class="compare-item" data-compare-id="${esc(j.id)}"><h4>${esc(j.title)}</h4><small>${esc(j.company)} · FIT ${getFit(j)===null?"—":getFit(j)+"/100"}</small><dl><dt>Podstawa</dt><dd>${esc(j.rate)}</dd><dt>Rotacja</dt><dd>${esc(j.rotation)}</dd><dt>Mieszkanie</dt><dd>${esc(j.housing)} (${BENEFITS[j.meta.housing]})</dd><dt>Transport</dt><dd>${esc(j.travel)} (${BENEFITS[j.meta.travel]})</dd><dt>Źródło</dt><dd>${esc(j.source)}</dd><dt>Rekrutacja</dt><dd>${j.meta.archived?'Archiwum':'Sprawdź w źródle'}</dd></dl><div class="action-row"><button class="secondary" data-action="compare" data-id="${esc(j.id)}">Usuń z porównania</button>${sourceLink(j)}</div></article>`).join(''):'<div class="empty">Nie wybrano ofert do porównania.</div>';
 }
 function sourceLink(job){return `<a class="primary source-link" target="_blank" rel="noopener noreferrer" href="${esc(job.url)}" aria-label="Otwórz źródło: ${esc(job.company)}">${job.meta.archived?'Źródło archiwalne ↗':'Otwórz źródło ↗'}</a>`;}
-function fitHTML(job){const f=fitBreakdown(job);return `<details class="fit-details"><summary>Skąd FIT ${f.score}/100?</summary><p>Ręczna baza: ${f.base}/100. Nie ma rozpisanego uzasadnienia bazy.</p><ul>${f.adjustments.length?f.adjustments.map(a=>`<li>${esc(a.label)}: ${a.points>0?'+':''}${a.points}</li>`).join(''):'<li>Brak korekt dla podanych danych.</li>'}</ul><p>Suma ${f.raw}; wynik ograniczony do 0–100: ${f.score}. Heurystyka, nie procent zgodności ani szansa zatrudnienia. Brak danych nie daje korekty za ten warunek.</p></details>`;}
+function fitHTML(job){
+  const f=fitBreakdown(job);
+  if(f.score===null)return '<p class="fit-details">Brak danych do oceny FIT</p>';
+  if(f.model==='content-v1'){
+    const warning=f.state==='mismatch'?'<strong class="warning-text">Rozbieżność z profilem</strong>':'';
+    const items=f.adjustments.map(a=>`<li><span>${esc(a.label)}</span> ${a.points>0?'+':''}${a.points}</li>`).join('');
+    return `${warning}<details class="fit-details"><summary>Skąd FIT ${f.score}/100?</summary><p>Ocena na podstawie treści ogłoszenia</p><ul>${items}</ul><p><span>Suma przed ograniczeniem do 0–100</span> ${f.raw}</p><small>Sprawdź wymagania i rotację w źródle.</small></details>`;
+  }
+  return `<details class="fit-details"><summary>Skąd FIT ${f.score}/100?</summary><p>Ręczna baza: ${f.base}/100. Nie ma rozpisanego uzasadnienia bazy.</p><ul>${f.adjustments.length?f.adjustments.map(a=>`<li>${esc(a.label)}: ${a.points>0?'+':''}${a.points}</li>`).join(''):'<li>Brak korekt dla podanych danych.</li>'}</ul><p>Suma ${f.raw}; wynik ograniczony do 0–100: ${f.score}. Heurystyka, nie procent zgodności ani szansa zatrudnienia. Brak danych nie daje korekty za ten warunek.</p></details>`;}
 function drawCards(){
-  $('grid').innerHTML=current.length?current.map(j=>`<article class="card" data-job-id="${esc(j.id)}"><div class="cardtop"><div><div class="country">${esc(j.country)} · ${esc(j.type)}</div><h2>${esc(j.title)}</h2><div class="company">${esc(j.company)} · ${esc(j.location)}</div></div><div class="fit">${getFit(j)}<small>/100<br>FIT</small></div></div><div class="tags"><span class="tag">${ORIGINS[j.meta.origin]}</span><span class="tag ${needsReview(j)?'warning':''}">${needsReview(j)?'Do ręcznej weryfikacji':'Data zapisana: '+esc(j.verified)}</span><span class="tag">${j.meta.archived?'Archiwum':'Rekrutacja: sprawdź źródło'}</span>${j.tags.filter(t=>!['NOWA','ZWERYFIKOWANA'].includes(t)).map(t=>`<span class="tag">${esc(t)}</span>`).join('')}${j.meta.isNew?'<span class="tag">Oznaczona NOWA w zestawie</span>':''}</div><div class="details"><div class="detail"><span>Stawka — opis źródłowy</span><b>${esc(j.rate)}</b><small>${esc(parseRate(j.rate).label)}</small></div><div class="detail"><span>Rotacja</span><b>${esc(j.rotation)}</b></div><div class="detail"><span>Zakwaterowanie · ${BENEFITS[j.meta.housing]}</span><b>${esc(j.housing)}</b></div><div class="detail"><span>Transport · ${BENEFITS[j.meta.travel]}</span><b>${esc(j.travel)}</b></div></div><div class="skills"><b>Zakres:</b> ${esc(j.skills)}</div>${fitHTML(j)}${j.meta.archived?`<p class="warning-text">${esc(j.meta.reason)}</p>`:''}<div class="card-actions"><button class="secondary" data-action="save" data-id="${esc(j.id)}" aria-pressed="${isSaved(j.id)}">${isSaved(j.id)?'★ Na liście zapisanych':'☆ Zapisz'}</button><button class="secondary" data-action="compare" data-id="${esc(j.id)}" aria-pressed="${comparisonIds.includes(j.id)}">${comparisonIds.includes(j.id)?'✓ W porównaniu':'Porównaj'}</button></div><div class="cardfoot"><span class="source">${esc(j.source)} · data w bazie ${esc(j.verified)}<br>${freshness(j)}</span>${sourceLink(j)}</div></article>`).join(''):'<div class="empty">Brak trafień dla tych warunków. Zmień filtry lub użyj RESET.</div>';
+  $('grid').innerHTML=current.length?current.map(j=>`<article class="card" data-job-id="${esc(j.id)}"><div class="cardtop"><div><div class="country">${esc(j.country)} · ${esc(j.type)}</div><h2>${esc(j.title)}</h2><div class="company">${esc(j.company)} · ${esc(j.location)}</div></div><div class="fit">${getFit(j)===null?'—<small>FIT</small>':getFit(j)+'<small>/100<br>FIT</small>'}</div></div><div class="tags"><span class="tag">${ORIGINS[j.meta.origin]}</span><span class="tag ${needsReview(j)?'warning':''}">${needsReview(j)?'Do ręcznej weryfikacji':'Data zapisana: '+esc(j.verified)}</span><span class="tag">${j.meta.archived?'Archiwum':'Rekrutacja: sprawdź źródło'}</span>${j.tags.filter(t=>!['NOWA','ZWERYFIKOWANA'].includes(t)).map(t=>`<span class="tag">${esc(t)}</span>`).join('')}${j.meta.isNew?'<span class="tag">Oznaczona NOWA w zestawie</span>':''}</div><div class="details"><div class="detail"><span>Stawka — opis źródłowy</span><b>${esc(j.rate)}</b><small>${esc(parseRate(j.rate).label)}</small></div><div class="detail"><span>Rotacja</span><b>${esc(j.rotation)}</b></div><div class="detail"><span>Zakwaterowanie · ${BENEFITS[j.meta.housing]}</span><b>${esc(j.housing)}</b></div><div class="detail"><span>Transport · ${BENEFITS[j.meta.travel]}</span><b>${esc(j.travel)}</b></div></div><div class="skills"><b>Zakres:</b> ${esc(j.skills)}</div>${fitHTML(j)}${j.meta.archived?`<p class="warning-text">${esc(j.meta.reason)}</p>`:''}<div class="card-actions"><button class="secondary" data-action="save" data-id="${esc(j.id)}" aria-pressed="${isSaved(j.id)}">${isSaved(j.id)?'★ Na liście zapisanych':'☆ Zapisz'}</button><button class="secondary" data-action="compare" data-id="${esc(j.id)}" aria-pressed="${comparisonIds.includes(j.id)}">${comparisonIds.includes(j.id)?'✓ W porównaniu':'Porównaj'}</button></div><div class="cardfoot"><span class="source">${esc(j.source)} · data w bazie ${esc(j.verified)}<br>${freshness(j)}</span>${sourceLink(j)}</div></article>`).join(''):'<div class="empty">Brak trafień dla tych warunków. Zmień filtry lub użyj RESET.</div>';
 }
 function updateInsights(){
   const rates=current.map(job=>({job,rate:parseRate(job.rate)})).filter(x=>x.rate.guaranteed!==null).sort((a,b)=>b.rate.guaranteed-a.rate.guaranteed);
   const top=rates[0];
-  const fit=current.length?Math.max(...current.map(getFit)):null;
-  const fits=current.filter(j=>getFit(j)===fit);
+  const scored=current.filter(j=>getFit(j)!==null);
+  const fit=scored.length?Math.max(...scored.map(getFit)):null;
+  const fits=scored.filter(j=>getFit(j)===fit);
   const example=current.find(j=>j.meta.housing==='provided'||j.meta.travel==='provided');
   $('topRate').textContent=$('bestRate').textContent=top?top.rate.label:'Brak określonej podstawy';
   $('topRateMeta').textContent=$('bestRateMeta').textContent=top?top.job.company+' · wg dolnej granicy, bez przybliżeń':'W aktualnym wyniku brak potwierdzonej liczbowej podstawy.';
   $('topPackage').textContent=$('bestPackage').textContent=example?example.company:'Brak przykładu w wyniku';
   $('topPackageMeta').textContent=$('bestPackageMeta').textContent=example?'Mieszkanie: '+example.housing+' · transport: '+example.travel:'Nie wyceniamy nieznanych świadczeń.';
-  $('topFit').textContent=fit===null?'—':fit+'/100';
+  $('best').textContent=$('topFit').textContent=fit===null?'—':fit+'/100';
   $('topFitMeta').textContent='Wskaźnik heurystyczny; aktualna lista';
   $('bestFitName').textContent=fits.length?fits.map(j=>j.company).join(' / '):'Brak wpisów';
-  $('bestFitMeta').textContent=fit===null?'Zmień warunki wyszukiwania.':'FIT '+fit+'/100 · baza ręczna i jawne korekty';
+  $('bestFitMeta').textContent=fit===null?'—':'FIT '+fit+'/100';
 }
 function draw(){
   $('count').textContent=current.length;$('norway').textContent=current.filter(j=>j.country==='Norwegia').length;$('rot').textContent=current.filter(j=>j.type==='Rotacja').length;
-  $('best').textContent=current.length?Math.max(...current.map(getFit))+'/100':'—';
   const summaries=[];
   if(filters.q)summaries.push('fraza: '+filters.q);if(filters.country)summaries.push(filters.country);if(filters.type)summaries.push(filters.type);
   if(filters.rotation)summaries.push(filters.rotation==='free50'?'Minimum 50% czasu wolnego (A/B: te same jednostki)':'rotacja '+filters.rotation);if(filters.minRate)summaries.push('podstawa ≥ '+filters.minRate+' NOK/h');if(filters.minFit)summaries.push('FIT ≥ '+filters.minFit+'/100');
@@ -780,7 +802,8 @@ function toLegacyRemoteJob(job){
   const reason=archived?((known?.url===job.url?known.reason:'')||'Oferta w archiwum. Sprawdź aktualność rekrutacji w źródle.'):'';
   return {id:job.id,title:job.title,company:job.company,location:job.location,country:job.country,type:job.employmentType,
     rotation:job.rotation?.raw||'Nie podano',rate:job.rate?.raw||'Nie podano',housing:job.housing?.raw||'Nie podano',travel:job.travel?.raw||'Nie podano',
-    skills:Array.isArray(job.skills)?job.skills.join(', '):String(job.skills||''),fit:Number(job.fit?.score??job.fit?.base??0),source:job.sourceId||'Źródło zdalne',url:job.url,
+    skills:Array.isArray(job.skills)?job.skills.join(', '):String(job.skills||''),fit:job.legacyFit,
+    fitInput:{...job,skills:Array.isArray(job.skills)?job.skills:[String(job.skills||'')],tags:Array.isArray(job.tags)?job.tags:[]},source:job.sourceId||'Źródło zdalne',url:job.url,
     verified:remoteDate(job.lastVerifiedAt),tags:Array.isArray(job.tags)?job.tags:[],meta:{checkDate:job.status==='uncertain'||Boolean(job.conflicts?.length),origin:remoteOrigin(job.sourceKind),housing:remoteBenefit(job.housing?.raw,'housing'),travel:remoteBenefit(job.travel?.raw,'travel'),archived,reason,isNew:job.status==='new'}};
 }
 let lastRemoteData=null;
@@ -801,7 +824,9 @@ window.PIPE_RADAR_APP={
 <script type="module">
 import { loadJobs } from './src/client/remote-data.js';
 import { createDataStatusView } from './src/client/status-view.js';
+import { contentFit } from './src/domain/content-fit.js';
 const app=window.PIPE_RADAR_APP;
+app.contentFit=contentFit;
 const target=document.getElementById('dataStatus');
 const statusView=createDataStatusView(target);
 const refresh=document.getElementById('refreshJobs');
